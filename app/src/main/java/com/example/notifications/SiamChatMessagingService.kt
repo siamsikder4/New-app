@@ -12,6 +12,7 @@ import com.example.MainActivity
 import com.example.R
 import com.example.data.repository.AuthRepository
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.auth
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
@@ -27,7 +28,7 @@ class SiamChatMessagingService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
         super.onNewToken(token)
         Log.d(TAG, "FCM token refreshed")
-        if (Firebase.auth.currentUser != null) {
+        if (FirebaseApp.getApps(applicationContext).isNotEmpty() && Firebase.auth.currentUser != null) {
             val repo = AuthRepository(applicationContext)
             serviceScope.launch {
                 repo.updateFcmToken(token)

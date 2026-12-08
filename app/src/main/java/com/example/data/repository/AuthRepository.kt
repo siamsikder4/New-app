@@ -18,6 +18,7 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
@@ -398,6 +399,10 @@ class AuthRepository(
             onUnauthenticated: () -> Unit,
             scope: CoroutineScope,
         ) {
+            if (FirebaseApp.getApps(context).isEmpty()) {
+                onUnauthenticated()
+                return
+            }
             if (Firebase.auth.currentUser != null) {
                 onAuthSuccess()
                 return
@@ -439,6 +444,10 @@ class AuthRepository(
             scope: CoroutineScope,
             onAuthCancelled: () -> Unit = {},
         ) {
+            if (FirebaseApp.getApps(context).isEmpty()) {
+                onAuthError("Firebase is not initialized in this build. Add app/google-services.json and rebuild.")
+                return
+            }
             val clientId = getDefaultWebClientId(context)
                 ?: run {
                     onAuthError("Google Sign-In configuration missing: default_web_client_id not found. Ensure app/google-services.json is included in the build.")
