@@ -1,11 +1,15 @@
 package com.example
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -75,10 +79,13 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.data.model.UiState
+import com.example.data.preferences.AppPreferences
 import com.example.data.preferences.ThemePreferencesRepository
 import com.example.data.repository.AuthRepository
 import com.example.data.repository.ChatRepository
 import com.example.data.repository.StorageRepository
+import com.example.notifications.MessageNotificationTracker
+import com.example.notifications.MessageSyncService
 import com.example.notifications.SiamChatMessagingService
 import com.example.ui.components.ErrorScreenState
 import com.example.ui.components.LoadingScreenState
@@ -122,17 +129,16 @@ class MainActivity : ComponentActivity() {
         setContent {
             val context = LocalContext.current
             val themeRepo = remember { ThemePreferencesRepository(applicationContext) }
-            val themeMode by themeRepo.themeMode.collectAsStateWithLifecycle(initialValue = ThemeMode.SYSTEM)
-            val scope = rememberCoroutineScope()
+            val appPrefs by themeRepo.preferences.collectAsStateWithLifecycle(initialValue = AppPreferences())
 
-            SiamChatTheme(themeMode = themeMode) {
+            SiamChatTheme(themeMode = appPrefs.themeMode) {
                 val firebaseReady = remember { ensureFirebaseInitialized(context) }
                 if (!firebaseReady) {
                     FirebaseConfigMissingScreen()
                 } else {
                     AppNavigation(
-                        themeMode = themeMode,
-                        onChangeThemeMode = { mode -> scope.launch { themeRepo.setThemeMode(mode) } },
+                        appPrefs = appPrefs,
+                        preferencesRepository = themeRepo,
                         pendingConversationId = deepLinkConversationId,
                         onConsumedPendingConversation = { deepLinkConversationId = null }
                     )
@@ -216,8 +222,8 @@ private fun FirebaseConfigMissingScreen() {
 
 @Composable
 fun AppNavigation(
-    themeMode: ThemeMode,
-    onChangeThemeMode: (ThemeMode) -> Unit,
+    appPrefs: AppPreferences,
+    preferencesRepository: ThemePreferencesRepository,
     pendingConversationId: String?,
     onConsumedPendingConversation: () -> Unit,
 ) {
@@ -242,8 +248,8 @@ fun AppNavigation(
         key(uid) {
             AuthenticatedSiamChatApp(
                 currentUserId = uid,
-                themeMode = themeMode,
-                onChangeThemeMode = onChangeThemeMode,
+                appPrefs = appPrefs,
+                preferencesRepository = preferencesRepository,
                 pendingConversationId = pendingConversationId,
                 onConsumedPendingConversation = onConsumedPendingConversation,
                 onSignedOut = { currentUser = auth.currentUser }
@@ -255,8 +261,8 @@ fun AppNavigation(
 @Composable
 private fun AuthenticatedSiamChatApp(
     currentUserId: String,
-    themeMode: ThemeMode,
-    onChangeThemeMode: (ThemeMode) -> Unit,
+    appPrefs: AppPreferences,
+    preferencesRepository: ThemePreferencesRepository,
     pendingConversationId: String?,
     onConsumedPendingConversation: () -> Unit,
     onSignedOut: () -> Unit,
@@ -276,26 +282,65 @@ private fun AuthenticatedSiamChatApp(
                     authRepository = AuthRepository(db),
                     chatRepository = ChatRepository(db),
                     storageRepository = StorageRepository(),
-                    currentUserId = currentUserId
+                    currentUserId = currentUserId,
+                    appContext = app.applicationContext,
+                    preferencesRepository = ThemePreferencesRepository(app.applicationContext)
                 )
             }
         }
     )
 
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted && appPrefs.backgroundAlertsEnabled) {
+            MessageSyncService.start(context)
+        }
+    }
+
+    LaunchedEffect(currentUserId, appPrefs.hasPromptedNotificationPermission) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !MessageNotificationTracker.hasPostNotificationPermission(context) &&
+            !appPrefs.hasPromptedNotificationPermission
+        ) {
+            preferencesRepository.markNotificationPermissionPrompted()
+            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    LaunchedEffect(currentUserId, appPrefs.backgroundAlertsEnabled) {
+        if (appPrefs.backgroundAlertsEnabled && MessageNotificationTracker.hasPostNotificationPermission(context)) {
+            MessageSyncService.start(context)
+        } else {
+            MessageSyncService.stop(context)
+        }
+    }
+
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, currentUserId) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> mainViewModel.setOnline(true)
-                Lifecycle.Event.ON_STOP -> mainViewModel.setOnline(false)
+                Lifecycle.Event.ON_START -> {
+                    MessageNotificationTracker.setAppForeground(true)
+                    mainViewModel.setOnline(true)
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    MessageNotificationTracker.setAppForeground(false)
+                    mainViewModel.setOnline(false)
+                }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            MessageNotificationTracker.setAppForeground(false)
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
     val performSignOut: () -> Unit = {
+        MessageNotificationTracker.setActiveConversationId(null)
+        MessageSyncService.stop(context)
         AuthRepository.signOut(
             credentialManager = credentialManager,
             scope = scope,
@@ -334,6 +379,15 @@ private fun AuthenticatedSiamChatApp(
                 val navController = rememberNavController()
                 val backStackEntry by navController.currentBackStackEntryAsState()
                 val currentDestination = backStackEntry?.destination
+
+                LaunchedEffect(backStackEntry) {
+                    val activeChatId = if (currentDestination?.hasRoute<ChatDetailRoute>() == true) {
+                        runCatching { backStackEntry?.toRoute<ChatDetailRoute>()?.conversationId }.getOrNull()
+                    } else {
+                        null
+                    }
+                    MessageNotificationTracker.setActiveConversationId(activeChatId)
+                }
 
                 LaunchedEffect(pendingConversationId) {
                     if (!pendingConversationId.isNullOrBlank()) {
@@ -499,8 +553,8 @@ private fun AuthenticatedSiamChatApp(
                                     SettingsScreen(
                                         viewModel = mainViewModel,
                                         currentUser = profile,
-                                        themeMode = themeMode,
-                                        onChangeThemeMode = onChangeThemeMode,
+                                        appPreferences = appPrefs,
+                                        preferencesRepository = preferencesRepository,
                                         onEditProfile = { showEditProfile = true },
                                         onSignOut = performSignOut
                                     )
@@ -520,7 +574,8 @@ private fun AuthenticatedSiamChatApp(
                                                     authRepository = AuthRepository(db),
                                                     storageRepository = StorageRepository(),
                                                     conversationId = route.conversationId,
-                                                    currentUserId = currentUserId
+                                                    currentUserId = currentUserId,
+                                                    preferencesRepository = ThemePreferencesRepository(app.applicationContext)
                                                 )
                                             }
                                         }
@@ -528,6 +583,7 @@ private fun AuthenticatedSiamChatApp(
                                     ChatDetailScreen(
                                         viewModel = detailViewModel,
                                         currentUser = profile,
+                                        appPreferences = appPrefs,
                                         onBack = { navController.popBackStack() },
                                         onOpenGroupInfo = { cid -> navController.navigate(GroupInfoRoute(cid)) },
                                         onOpenUserProfile = { uid -> navController.navigate(UserProfileViewRoute(uid)) }
@@ -559,7 +615,8 @@ private fun AuthenticatedSiamChatApp(
                                                     authRepository = AuthRepository(db),
                                                     storageRepository = StorageRepository(),
                                                     conversationId = route.conversationId,
-                                                    currentUserId = currentUserId
+                                                    currentUserId = currentUserId,
+                                                    preferencesRepository = ThemePreferencesRepository(app.applicationContext)
                                                 )
                                             }
                                         }

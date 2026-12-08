@@ -63,12 +63,14 @@ fun ChatMessageBubbleRow(
     isGroup: Boolean,
     isPlayingAudio: Boolean,
     participantCount: Int,
+    fontScaleMultiplier: Float = 1.0f,
     onReply: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onCopy: () -> Unit,
     onReport: () -> Unit,
     onImageClick: (String, String) -> Unit,
+    onVideoClick: (String, String) -> Unit,
     onDownloadClick: () -> Unit,
     onToggleAudio: () -> Unit,
 ) {
@@ -119,6 +121,11 @@ fun ChatMessageBubbleRow(
     }
 
     val isReadByOther = isOwnMessage && message.readBy.size >= participantCount.coerceAtLeast(2)
+    val baseBodyStyle = MaterialTheme.typography.bodyLarge
+    val scaledBodyStyle = baseBodyStyle.copy(
+        fontSize = baseBodyStyle.fontSize * fontScaleMultiplier,
+        lineHeight = baseBodyStyle.lineHeight * fontScaleMultiplier,
+    )
 
     Row(
         modifier = Modifier
@@ -149,6 +156,8 @@ fun ChatMessageBubbleRow(
                         onClick = {
                             if (!message.deleted && message.messageType == MessageType.IMAGE && !message.mediaUrl.isNullOrBlank()) {
                                 onImageClick(message.mediaUrl, message.mediaName ?: "Photo")
+                            } else if (!message.deleted && message.messageType == MessageType.VIDEO && !message.mediaUrl.isNullOrBlank()) {
+                                onVideoClick(message.mediaUrl, message.mediaName ?: "Video")
                             } else if (!message.deleted) {
                                 menuExpanded = true
                             }
@@ -209,8 +218,9 @@ fun ChatMessageBubbleRow(
                         when (message.messageType) {
                             MessageType.IMAGE -> {
                                 if (!message.mediaUrl.isNullOrBlank()) {
+                                    val imageModel = rememberCoilImageModel(message.mediaUrl)
                                     AsyncImage(
-                                        model = message.mediaUrl,
+                                        model = imageModel,
                                         contentDescription = message.mediaName ?: "Shared image",
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -226,25 +236,35 @@ fun ChatMessageBubbleRow(
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Text(
                                         text = message.text,
-                                        style = MaterialTheme.typography.bodyLarge,
+                                        style = scaledBodyStyle,
                                         color = textColor
                                     )
                                 }
                             }
 
                             MessageType.VIDEO -> {
+                                val sizeLabel = ChatDateFormatter.formatFileSize(message.mediaSize)
+                                val videoSub = if (sizeLabel.isNotBlank()) "$sizeLabel • Tap to play" else "Tap to play"
                                 MediaFileAttachmentCard(
                                     icon = Icons.Rounded.Videocam,
                                     title = message.mediaName ?: "Video attachment",
-                                    subtitle = ChatDateFormatter.formatFileSize(message.mediaSize).ifBlank { "Tap to download" },
+                                    subtitle = videoSub,
                                     isOwnMessage = isOwnMessage,
+                                    onCardClick = {
+                                        val url = message.mediaUrl
+                                        if (!url.isNullOrBlank()) {
+                                            onVideoClick(url, message.mediaName ?: "Video")
+                                        } else {
+                                            onDownloadClick()
+                                        }
+                                    },
                                     onDownloadClick = onDownloadClick
                                 )
                                 if (message.text.isNotBlank()) {
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Text(
                                         text = message.text,
-                                        style = MaterialTheme.typography.bodyLarge,
+                                        style = scaledBodyStyle,
                                         color = textColor
                                     )
                                 }
@@ -254,15 +274,16 @@ fun ChatMessageBubbleRow(
                                 MediaFileAttachmentCard(
                                     icon = Icons.Rounded.Description,
                                     title = message.mediaName ?: "Document",
-                                    subtitle = ChatDateFormatter.formatFileSize(message.mediaSize).ifBlank { "File" },
+                                    subtitle = ChatDateFormatter.formatFileSize(message.mediaSize).ifBlank { "Tap to save" },
                                     isOwnMessage = isOwnMessage,
+                                    onCardClick = onDownloadClick,
                                     onDownloadClick = onDownloadClick
                                 )
                                 if (message.text.isNotBlank()) {
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Text(
                                         text = message.text,
-                                        style = MaterialTheme.typography.bodyLarge,
+                                        style = scaledBodyStyle,
                                         color = textColor
                                     )
                                 }
@@ -322,7 +343,7 @@ fun ChatMessageBubbleRow(
                             MessageType.TEXT, MessageType.SYSTEM -> {
                                 Text(
                                     text = message.text,
-                                    style = MaterialTheme.typography.bodyLarge,
+                                    style = scaledBodyStyle,
                                     color = textColor
                                 )
                             }
@@ -438,6 +459,7 @@ private fun MediaFileAttachmentCard(
     title: String,
     subtitle: String,
     isOwnMessage: Boolean,
+    onCardClick: () -> Unit,
     onDownloadClick: () -> Unit,
 ) {
     Surface(
@@ -446,10 +468,10 @@ private fun MediaFileAttachmentCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onDownloadClick)
+            .clickable(onClick = onCardClick)
     ) {
         Row(
-            modifier = Modifier.padding(10.dp),
+            modifier = Modifier.padding(start = 10.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -483,11 +505,16 @@ private fun MediaFileAttachmentCard(
                     color = if (isOwnMessage) Color.White.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Icon(
-                imageVector = Icons.Rounded.Download,
-                contentDescription = "Download attachment",
-                tint = if (isOwnMessage) Color.White else MaterialTheme.colorScheme.primary
-            )
+            IconButton(
+                onClick = onDownloadClick,
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Download,
+                    contentDescription = "Download attachment",
+                    tint = if (isOwnMessage) Color.White else MaterialTheme.colorScheme.primary
+                )
+            }
         }
     }
 }

@@ -394,6 +394,7 @@ class ChatRepository(
     suspend fun markConversationRead(
         conversation: Conversation,
         unreadMessages: List<ChatMessage>,
+        sendReadReceipts: Boolean = true,
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.success(Unit)
         val convRef = db.collection("conversations").document(conversation.id)
@@ -408,11 +409,13 @@ class ChatRepository(
                     )
                 ).await()
             }
-            unreadMessages.forEach { msg ->
-                if (!msg.readBy.contains(uid)) {
-                    convRef.collection("messages").document(msg.id)
-                        .update("readBy", FieldValue.arrayUnion(uid))
-                        .await()
+            if (sendReadReceipts) {
+                unreadMessages.forEach { msg ->
+                    if (!msg.readBy.contains(uid)) {
+                        convRef.collection("messages").document(msg.id)
+                            .update("readBy", FieldValue.arrayUnion(uid))
+                            .await()
+                    }
                 }
             }
             Result.success(Unit)

@@ -47,7 +47,7 @@ service cloud.firestore {
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt) &&
              (!('bio' in data) || (data.bio is string && data.bio.size() <= 200)) &&
-             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 1500)) &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 200000)) &&
              (!('lastSeen' in data) || isValidTimestamp(data.lastSeen));
     }
 
@@ -77,7 +77,7 @@ service cloud.firestore {
              data.unreadCounts is map && data.unreadCounts.size() <= 100 &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt) &&
-             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 1500)) &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 200000)) &&
              (!('lastMessageAt' in data) || isValidTimestamp(data.lastMessageAt));
     }
 
@@ -94,8 +94,8 @@ service cloud.firestore {
              data.deleted is bool &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt) &&
-             (!('senderPhotoUrl' in data) || (data.senderPhotoUrl is string && data.senderPhotoUrl.size() <= 1500)) &&
-             (!('mediaUrl' in data) || (data.mediaUrl is string && data.mediaUrl.size() <= 1500)) &&
+             (!('senderPhotoUrl' in data) || (data.senderPhotoUrl is string && data.senderPhotoUrl.size() <= 200000)) &&
+             (!('mediaUrl' in data) || (data.mediaUrl is string && data.mediaUrl.size() <= 700000)) &&
              (!('mediaName' in data) || (data.mediaName is string && data.mediaName.size() <= 255)) &&
              (!('mediaSize' in data) || (data.mediaSize is int && data.mediaSize >= 0 && data.mediaSize <= 104857600)) &&
              (!('mediaMimeType' in data) || (data.mediaMimeType is string && data.mediaMimeType.size() <= 120)) &&
@@ -103,6 +103,19 @@ service cloud.firestore {
              (!('replyToMessageId' in data) || (data.replyToMessageId is string && data.replyToMessageId.size() <= 128)) &&
              (!('replyToSenderName' in data) || (data.replyToSenderName is string && data.replyToSenderName.size() <= 80)) &&
              (!('replyToPreview' in data) || (data.replyToPreview is string && data.replyToPreview.size() <= 200));
+    }
+
+    function isValidMediaChunk(data) {
+      return data.participantUids is list && data.participantUids.size() >= 1 && data.participantUids.size() <= 100 &&
+             data.participantUids[0] is string &&
+             data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
+             data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex < 60 &&
+             data.totalChunks is int && data.totalChunks >= 1 && data.totalChunks <= 60 &&
+             data.chunkIndex < data.totalChunks &&
+             data.data is string && data.data.size() >= 1 && data.data.size() <= 700000 &&
+             data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 120 &&
+             data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 255 &&
+             isValidTimestamp(data.createdAt);
     }
 
     function isValidReport(data) {
@@ -262,6 +275,36 @@ service cloud.firestore {
                          isValidId(conversationId) &&
                          isValidId(messageId) &&
                          request.auth.uid == existing().senderId;
+      }
+
+      // Chunked media storage for videos, documents, and long voice notes (free Firestore storage)
+      match /media/{mediaId}/chunks/{chunkId} {
+        allow get: if isSignedIn() &&
+                      isValidId(conversationId) &&
+                      isValidId(mediaId) &&
+                      isValidId(chunkId) &&
+                      (resource == null || request.auth.uid in existing().participantUids);
+        allow list: if isSignedIn() && request.auth.uid in existing().participantUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(conversationId) &&
+                         isValidId(mediaId) &&
+                         chunkId.matches('^[0-9]{1,3}$') &&
+                         incoming().keys().hasAll(['participantUids', 'senderId', 'chunkIndex', 'totalChunks', 'data', 'mimeType', 'fileName', 'createdAt']) &&
+                         incoming().keys().hasOnly(['participantUids', 'senderId', 'chunkIndex', 'totalChunks', 'data', 'mimeType', 'fileName', 'createdAt']) &&
+                         isValidMediaChunk(incoming()) &&
+                         incoming().senderId == request.auth.uid &&
+                         request.auth.uid in incoming().participantUids &&
+                         exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantUids &&
+                         incoming().participantUids == get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantUids;
+
+        allow update: if false;
+        allow delete: if isSignedIn() &&
+                         isValidId(conversationId) &&
+                         isValidId(mediaId) &&
+                         isValidId(chunkId) &&
+                         existing().senderId == request.auth.uid;
       }
     }
 

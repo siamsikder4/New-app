@@ -5,6 +5,13 @@ import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
+import com.example.data.repository.StorageRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 data class RecordedAudioResult(
@@ -31,8 +38,8 @@ class VoiceNoteRecorder(private val context: Context) {
                 setAudioSource(MediaRecorder.AudioSource.MIC)
                 setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
                 setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                setAudioSamplingRate(44100)
-                setAudioEncodingBitRate(96000)
+                setAudioSamplingRate(32000)
+                setAudioEncodingBitRate(48000)
                 setOutputFile(file.absolutePath)
                 prepare()
                 start()
@@ -83,11 +90,16 @@ class VoiceNoteRecorder(private val context: Context) {
     }
 }
 
-class VoiceNotePlayer {
+class VoiceNotePlayer(
+    private val storageRepository: StorageRepository = StorageRepository(),
+) {
+    private val playerScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var mediaPlayer: MediaPlayer? = null
     private var activeMessageId: String? = null
+    private var loadJob: Job? = null
 
     fun playOrToggle(
+        context: Context,
         messageId: String,
         url: String,
         onStateChanged: (playingMessageId: String?) -> Unit,
@@ -99,35 +111,53 @@ class VoiceNotePlayer {
             return
         }
         stop()
-        try {
-            val player = MediaPlayer().apply {
-                setDataSource(url)
-                setOnPreparedListener {
-                    it.start()
-                    activeMessageId = messageId
-                    onStateChanged(messageId)
+
+        loadJob = playerScope.launch {
+            try {
+                val dataSource: String = if (url.startsWith("data:") || url.startsWith(StorageRepository.MEDIA_SCHEME_PREFIX)) {
+                    val file = storageRepository.resolveMediaToCacheFile(
+                        context = context,
+                        mediaUrl = url,
+                        suggestedName = "voice_$messageId.m4a",
+                    ).getOrThrow()
+                    file.absolutePath
+                } else {
+                    url
                 }
-                setOnCompletionListener {
-                    stop()
-                    onStateChanged(null)
+
+                withContext(Dispatchers.Main.immediate) {
+                    val player = MediaPlayer().apply {
+                        setDataSource(dataSource)
+                        setOnPreparedListener {
+                            it.start()
+                            activeMessageId = messageId
+                            onStateChanged(messageId)
+                        }
+                        setOnCompletionListener {
+                            stop()
+                            onStateChanged(null)
+                        }
+                        setOnErrorListener { _, _, _ ->
+                            stop()
+                            onStateChanged(null)
+                            onError("Unable to play voice message.")
+                            true
+                        }
+                        prepareAsync()
+                    }
+                    mediaPlayer = player
                 }
-                setOnErrorListener { _, _, _ ->
-                    stop()
-                    onStateChanged(null)
-                    onError("Unable to play voice message.")
-                    true
-                }
-                prepareAsync()
+            } catch (e: Exception) {
+                stop()
+                onStateChanged(null)
+                onError(e.localizedMessage ?: "Unable to play audio.")
             }
-            mediaPlayer = player
-        } catch (e: Exception) {
-            stop()
-            onStateChanged(null)
-            onError(e.localizedMessage ?: "Unable to play audio.")
         }
     }
 
     fun stop() {
+        loadJob?.cancel()
+        loadJob = null
         try {
             mediaPlayer?.stop()
         } catch (_: Exception) {

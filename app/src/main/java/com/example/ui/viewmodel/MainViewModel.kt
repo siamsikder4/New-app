@@ -8,14 +8,18 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.firebase.unwrapFirestoreError
 import com.example.data.model.Conversation
+import com.example.data.model.ConversationType
 import com.example.data.model.PrivateUserSettings
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
+import com.example.data.preferences.AppPreferences
+import com.example.data.preferences.ThemePreferencesRepository
 import com.example.data.repository.AuthRepository
 import com.example.data.repository.ChatRepository
 import com.example.data.repository.MediaCategory
 import com.example.data.repository.StorageRepository
 import com.example.data.repository.UploadState
+import com.example.notifications.MessageNotificationTracker
 import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,6 +43,8 @@ class MainViewModel(
     private val chatRepository: ChatRepository,
     private val storageRepository: StorageRepository,
     val currentUserId: String,
+    private val appContext: Context? = null,
+    private val preferencesRepository: ThemePreferencesRepository? = null,
 ) : ViewModel() {
 
     val currentUserProfile: StateFlow<UiState<UserProfile?>> =
@@ -105,6 +111,8 @@ class MainViewModel(
     private val _actionMessage = MutableStateFlow<String?>(null)
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
 
+    private val _appPreferences = MutableStateFlow(AppPreferences())
+
     val filteredConversations: StateFlow<UiState<List<Conversation>>> = combine(
         rawConversations,
         _chatSearchQuery,
@@ -154,6 +162,11 @@ class MainViewModel(
 
     init {
         viewModelScope.launch {
+            preferencesRepository?.preferences?.collect { prefs ->
+                _appPreferences.value = prefs
+            }
+        }
+        viewModelScope.launch {
             rawConversations.collect { state ->
                 if (state is UiState.Success) {
                     val allParticipantUids = state.data
@@ -168,8 +181,89 @@ class MainViewModel(
                 }
             }
         }
+        if (appContext != null) {
+            viewModelScope.launch {
+                var initializedBaseline = false
+                combine(
+                    rawConversations,
+                    privateSettings,
+                    _appPreferences,
+                    _peerProfiles
+                ) { convState, settings, prefs, peers ->
+                    listOf(convState, settings, prefs, peers)
+                }.collect { values ->
+                    @Suppress("UNCHECKED_CAST")
+                    val convState = values[0] as UiState<List<Conversation>>
+                    val settings = values[1] as? PrivateUserSettings
+                    val prefs = values[2] as AppPreferences
+                    @Suppress("UNCHECKED_CAST")
+                    val peers = values[3] as Map<String, UserProfile>
+
+                    if (convState !is UiState.Success) return@collect
+                    val list = convState.data
+                    if (!initializedBaseline) {
+                        initializedBaseline = true
+                        list.forEach { conv ->
+                            val ts = conv.lastMessageAt?.toDate()?.time
+                                ?: conv.updatedAt?.toDate()?.time
+                                ?: 0L
+                            if (ts > 0L) {
+                                MessageNotificationTracker.markConversationSeen(appContext, conv.id, ts)
+                            }
+                        }
+                        return@collect
+                    }
+
+                    val blocked = settings?.blockedUids?.toSet() ?: emptySet()
+                    val allowDirect = settings?.notifyDirect ?: true
+                    val allowGroup = settings?.notifyGroup ?: true
+
+                    list.forEach { conv ->
+                        val unread = conv.unreadCountFor(currentUserId)
+                        val senderId = conv.lastMessageSenderId
+                        if (unread <= 0 || senderId.isBlank() || senderId == currentUserId) return@forEach
+                        if (blocked.contains(senderId)) return@forEach
+
+                        val isGroup = conv.conversationType == ConversationType.GROUP
+                        if ((isGroup && !allowGroup) || (!isGroup && !allowDirect)) return@forEach
+
+                        val ts = conv.lastMessageAt?.toDate()?.time
+                            ?: conv.updatedAt?.toDate()?.time
+                            ?: return@forEach
+
+                        if (!MessageNotificationTracker.shouldNotifyAndMark(appContext, conv.id, ts)) {
+                            return@forEach
+                        }
+
+                        if (MessageNotificationTracker.isCurrentlyViewing(conv.id)) {
+                            return@forEach
+                        }
+
+                        val senderProfile = peers[senderId]
+                        val senderName = senderProfile?.displayName?.ifBlank { senderProfile.username }
+                            ?: "New message"
+                        val title = if (isGroup) conv.title.ifBlank { "Group Chat" } else senderName
+                        val previewText = conv.lastMessageText.ifBlank { "Sent a message" }
+                        val body = if (isGroup && !senderProfile?.displayName.isNullOrBlank()) {
+                            "${senderProfile?.displayName}: $previewText"
+                        } else {
+                            previewText
+                        }
+
+                        MessageNotificationTracker.showMessageNotification(
+                            context = appContext,
+                            conversationId = conv.id,
+                            title = title,
+                            body = body,
+                            isGroup = isGroup,
+                            prefs = prefs,
+                        )
+                    }
+                }
+            }
+        }
         viewModelScope.launch {
-            authRepository.setOnlinePresence(true)
+            authRepository.setOnlinePresence(_appPreferences.value.showOnlineStatus)
             syncFcmToken()
         }
         searchUsers("")
@@ -188,7 +282,8 @@ class MainViewModel(
 
     fun setOnline(online: Boolean) {
         viewModelScope.launch {
-            authRepository.setOnlinePresence(online)
+            val effective = online && _appPreferences.value.showOnlineStatus
+            authRepository.setOnlinePresence(effective)
         }
     }
 
@@ -348,6 +443,10 @@ class MainViewModel(
                 .onSuccess { _actionMessage.value = "Report submitted." }
                 .onFailure { _actionMessage.value = it.localizedMessage ?: "Failed to submit report." }
         }
+    }
+
+    fun showActionMessage(message: String) {
+        _actionMessage.value = message
     }
 
     fun clearActionMessage() {

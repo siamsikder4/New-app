@@ -78,6 +78,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.ChatMessage
@@ -85,7 +88,9 @@ import com.example.data.model.ConversationType
 import com.example.data.model.MessageType
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
+import com.example.data.preferences.AppPreferences
 import com.example.data.repository.ChatRepository
+import com.example.data.repository.StorageRepository
 import com.example.data.repository.UploadState
 import com.example.media.VoiceNotePlayer
 import com.example.media.VoiceNoteRecorder
@@ -96,6 +101,7 @@ import com.example.ui.components.FullScreenImageDialog
 import com.example.ui.components.LoadingScreenState
 import com.example.ui.components.ReportUserDialog
 import com.example.ui.components.UserAvatar
+import com.example.ui.components.VideoPlayerDialog
 import com.example.ui.viewmodel.ChatDetailViewModel
 import kotlinx.coroutines.delay
 
@@ -104,6 +110,7 @@ import kotlinx.coroutines.delay
 fun ChatDetailScreen(
     viewModel: ChatDetailViewModel,
     currentUser: UserProfile,
+    appPreferences: AppPreferences = AppPreferences(),
     onBack: () -> Unit,
     onOpenGroupInfo: (String) -> Unit,
     onOpenUserProfile: (String) -> Unit,
@@ -125,8 +132,10 @@ fun ChatDetailScreen(
     var showAttachMenu by remember { mutableStateOf(false) }
     var showTopMenu by remember { mutableStateOf(false) }
     var previewImage by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var previewVideo by remember { mutableStateOf<Pair<String, String>?>(null) }
     var reportTarget by remember { mutableStateOf<Pair<String, String?>?>(null) }
 
+    val storageRepository = remember { StorageRepository() }
     val voiceRecorder = remember(context) { VoiceNoteRecorder(context) }
     val voicePlayer = remember { VoiceNotePlayer() }
     var isRecording by remember { mutableStateOf(false) }
@@ -198,7 +207,10 @@ fun ChatDetailScreen(
                 .onSuccess { isRecording = true }
                 .onFailure {
                     isRecording = false
+                    viewModel.showStatusMessage(it.localizedMessage ?: "Unable to start microphone recording.")
                 }
+        } else {
+            viewModel.showStatusMessage("Microphone permission is needed for voice messages.")
         }
     }
 
@@ -448,6 +460,7 @@ fun ChatDetailScreen(
                                             isGroup = isGroup,
                                             isPlayingAudio = playingMessageId == msg.id,
                                             participantCount = conv?.participantUids?.size ?: 2,
+                                            fontScaleMultiplier = appPreferences.messageFontScale.multiplier,
                                             onReply = { viewModel.setReplyingTo(msg) },
                                             onEdit = { viewModel.setEditingMessage(msg) },
                                             onDelete = { viewModel.deleteMessage(msg.id) },
@@ -457,15 +470,17 @@ fun ChatDetailScreen(
                                             },
                                             onReport = { reportTarget = msg.senderId to msg.id },
                                             onImageClick = { url, title -> previewImage = url to title },
+                                            onVideoClick = { url, title -> previewVideo = url to title },
                                             onDownloadClick = { viewModel.downloadAttachment(context, msg) },
                                             onToggleAudio = {
                                                 val url = msg.mediaUrl
                                                 if (!url.isNullOrBlank()) {
                                                     voicePlayer.playOrToggle(
+                                                        context = context,
                                                         messageId = msg.id,
                                                         url = url,
                                                         onStateChanged = { playingMessageId = it },
-                                                        onError = { }
+                                                        onError = { err -> viewModel.showStatusMessage(err) }
                                                     )
                                                 }
                                             }
@@ -581,8 +596,9 @@ fun ChatDetailScreen(
                                             sender = currentUser,
                                             audioDurationMs = recorded.durationMs
                                         )
-                                    }.onFailure {
+                                    }.onFailure { err ->
                                         isRecording = false
+                                        viewModel.showStatusMessage(err.localizedMessage ?: "Voice note failed")
                                     }
                                 },
                                 modifier = Modifier
@@ -598,6 +614,21 @@ fun ChatDetailScreen(
                             }
                         }
                     } else {
+                        val triggerSendText = {
+                            if (messageText.isNotBlank()) {
+                                val toSend = messageText
+                                messageText = ""
+                                viewModel.sendTextOrSaveEdit(
+                                    text = toSend,
+                                    sender = currentUser,
+                                    onSendFailed = { failed ->
+                                        if (messageText.isBlank()) {
+                                            messageText = failed
+                                        }
+                                    }
+                                )
+                            }
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -655,6 +686,15 @@ fun ChatDetailScreen(
                                 onValueChange = { if (it.length <= 4000) messageText = it },
                                 placeholder = { Text("Message...") },
                                 maxLines = 5,
+                                singleLine = false,
+                                keyboardOptions = if (appPreferences.enterToSend) {
+                                    KeyboardOptions(imeAction = ImeAction.Send)
+                                } else {
+                                    KeyboardOptions.Default
+                                },
+                                keyboardActions = KeyboardActions(
+                                    onSend = { triggerSendText() }
+                                ),
                                 shape = RoundedCornerShape(24.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
@@ -671,19 +711,7 @@ fun ChatDetailScreen(
 
                             if (messageText.isNotBlank()) {
                                 IconButton(
-                                    onClick = {
-                                        val toSend = messageText
-                                        messageText = ""
-                                        viewModel.sendTextOrSaveEdit(
-                                            text = toSend,
-                                            sender = currentUser,
-                                            onSendFailed = { failed ->
-                                                if (messageText.isBlank()) {
-                                                    messageText = failed
-                                                }
-                                            }
-                                        )
-                                    },
+                                    onClick = triggerSendText,
                                     modifier = Modifier
                                         .size(48.dp)
                                         .clip(CircleShape)
@@ -706,6 +734,9 @@ fun ChatDetailScreen(
                                         if (hasPerm) {
                                             voiceRecorder.startRecording()
                                                 .onSuccess { isRecording = true }
+                                                .onFailure {
+                                                    viewModel.showStatusMessage(it.localizedMessage ?: "Unable to start recording")
+                                                }
                                         } else {
                                             audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                         }
@@ -735,6 +766,22 @@ fun ChatDetailScreen(
             imageUrl = url,
             title = title,
             onDismiss = { previewImage = null },
+            onDownload = {
+                val msg = (messagesState as? UiState.Success)?.data?.visibleMessages
+                    ?.firstOrNull { it.mediaUrl == url }
+                if (msg != null) {
+                    viewModel.downloadAttachment(context, msg)
+                }
+            }
+        )
+    }
+
+    previewVideo?.let { (url, title) ->
+        VideoPlayerDialog(
+            mediaUrl = url,
+            title = title,
+            storageRepository = storageRepository,
+            onDismiss = { previewVideo = null },
             onDownload = {
                 val msg = (messagesState as? UiState.Success)?.data?.visibleMessages
                     ?.firstOrNull { it.mediaUrl == url }

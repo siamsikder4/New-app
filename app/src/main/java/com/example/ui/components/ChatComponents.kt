@@ -46,17 +46,33 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import android.widget.MediaController
+import android.widget.VideoView
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import com.example.data.repository.StorageRepository
 import com.example.ui.theme.OnlineEmerald
 import com.google.firebase.Timestamp
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+
+@Composable
+fun rememberCoilImageModel(url: String?): Any? =
+    remember(url) {
+        if (url != null && url.startsWith("data:")) {
+            StorageRepository.decodeInlineDataUri(url) ?: url
+        } else {
+            url
+        }
+    }
 
 @Composable
 fun UserAvatar(
@@ -76,10 +92,12 @@ fun UserAvatar(
         }
     }
 
+    val imageModel = rememberCoilImageModel(photoUrl)
+
     Box(modifier = modifier.size(size)) {
         if (!photoUrl.isNullOrBlank()) {
             AsyncImage(
-                model = photoUrl,
+                model = imageModel,
                 contentDescription = "$displayName avatar",
                 modifier = Modifier
                     .fillMaxSize()
@@ -200,6 +218,7 @@ fun FullScreenImageDialog(
     onDismiss: () -> Unit,
     onDownload: () -> Unit,
 ) {
+    val imageModel = rememberCoilImageModel(imageUrl)
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -210,7 +229,7 @@ fun FullScreenImageDialog(
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 AsyncImage(
-                    model = imageUrl,
+                    model = imageModel,
                     contentDescription = title,
                     modifier = Modifier
                         .fillMaxSize()
@@ -256,6 +275,131 @@ fun FullScreenImageDialog(
                         Icon(
                             imageVector = Icons.Rounded.Download,
                             contentDescription = "Download image",
+                            tint = Color.White
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun VideoPlayerDialog(
+    mediaUrl: String,
+    title: String,
+    storageRepository: StorageRepository,
+    onDismiss: () -> Unit,
+    onDownload: () -> Unit,
+) {
+    val context = LocalContext.current
+    var localFile by remember(mediaUrl) { mutableStateOf<File?>(null) }
+    var loadError by remember(mediaUrl) { mutableStateOf<String?>(null) }
+
+    androidx.compose.runtime.LaunchedEffect(mediaUrl) {
+        loadError = null
+        localFile = null
+        if (mediaUrl.startsWith("http://") || mediaUrl.startsWith("https://")) {
+            return@LaunchedEffect
+        }
+        storageRepository.resolveMediaToCacheFile(context, mediaUrl, title.ifBlank { "video.mp4" })
+            .onSuccess { localFile = it }
+            .onFailure { loadError = it.localizedMessage ?: "Failed to load video." }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = Color.Black
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                val isRemoteHttp = mediaUrl.startsWith("http://") || mediaUrl.startsWith("https://")
+                val readyPath = if (isRemoteHttp) mediaUrl else localFile?.absolutePath
+
+                when {
+                    loadError != null -> {
+                        Text(
+                            text = loadError.orEmpty(),
+                            color = Color.White,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(24.dp),
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                    readyPath == null -> {
+                        Column(
+                            modifier = Modifier.align(Alignment.Center),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            CircularProgressIndicator(color = Color.White)
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text("Loading video...", color = Color.White)
+                        }
+                    }
+                    else -> {
+                        AndroidView(
+                            factory = { ctx ->
+                                VideoView(ctx).apply {
+                                    val controller = MediaController(ctx)
+                                    controller.setAnchorView(this)
+                                    setMediaController(controller)
+                                    setVideoPath(readyPath)
+                                    setOnPreparedListener { mp ->
+                                        mp.isLooping = false
+                                        start()
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(vertical = 64.dp)
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 24.dp)
+                        .align(Alignment.TopCenter),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.55f))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close video",
+                            tint = Color.White
+                        )
+                    }
+                    Text(
+                        text = title,
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 12.dp)
+                    )
+                    IconButton(
+                        onClick = onDownload,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.55f))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = "Save video",
                             tint = Color.White
                         )
                     }

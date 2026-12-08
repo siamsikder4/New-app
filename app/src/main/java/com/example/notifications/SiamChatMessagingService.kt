@@ -45,38 +45,21 @@ class SiamChatMessagingService : FirebaseMessagingService() {
         val chatType = data["conversationType"] ?: "DIRECT"
         val title = message.notification?.title ?: data["title"] ?: getString(R.string.app_name)
         val body = message.notification?.body ?: data["body"] ?: "New message"
+        val timestampMs = data["timestampMs"]?.toLongOrNull() ?: System.currentTimeMillis()
 
-        val channelId = if (chatType == "GROUP") {
-            getString(R.string.notification_channel_group_id)
-        } else {
-            getString(R.string.notification_channel_direct_id)
-        }
-
-        val tapIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            if (!conversationId.isNullOrBlank()) {
-                putExtra(EXTRA_CONVERSATION_ID, conversationId)
+        if (!conversationId.isNullOrBlank()) {
+            if (!MessageNotificationTracker.shouldNotifyAndMark(applicationContext, conversationId, timestampMs)) {
+                return
             }
         }
 
-        val pendingIntent = PendingIntent.getActivity(
-            this,
-            (conversationId ?: "siamchat").hashCode(),
-            tapIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        MessageNotificationTracker.showMessageNotification(
+            context = applicationContext,
+            conversationId = conversationId,
+            title = title,
+            body = body,
+            isGroup = chatType == "GROUP",
         )
-
-        val notification = NotificationCompat.Builder(this, channelId)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setContentIntent(pendingIntent)
-            .build()
-
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify((conversationId ?: System.currentTimeMillis().toString()).hashCode(), notification)
     }
 
     companion object {
@@ -90,14 +73,26 @@ class SiamChatMessagingService : FirebaseMessagingService() {
                     context.getString(R.string.notification_channel_direct_id),
                     context.getString(R.string.notification_channel_direct_name),
                     NotificationManager.IMPORTANCE_HIGH
-                )
+                ).apply {
+                    enableVibration(true)
+                }
                 val groupChannel = NotificationChannel(
                     context.getString(R.string.notification_channel_group_id),
                     context.getString(R.string.notification_channel_group_name),
                     NotificationManager.IMPORTANCE_HIGH
-                )
+                ).apply {
+                    enableVibration(true)
+                }
+                val syncChannel = NotificationChannel(
+                    context.getString(R.string.notification_channel_sync_id),
+                    context.getString(R.string.notification_channel_sync_name),
+                    NotificationManager.IMPORTANCE_MIN
+                ).apply {
+                    setShowBadge(false)
+                }
                 manager.createNotificationChannel(directChannel)
                 manager.createNotificationChannel(groupChannel)
+                manager.createNotificationChannel(syncChannel)
             }
         }
     }

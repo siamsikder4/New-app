@@ -365,3 +365,91 @@ test("1:1 Direct Message getOrCreate, sendMessage, and markRead match ChatReposi
   );
 });
 
+test("Free inline media and chunked media subcollection enforce participant isolation and validation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const dmId = `dm_${ALICE_UID}_${BOB_UID}`;
+  const t1 = pastDate(10000);
+  const t2 = pastDate(5000);
+
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc(dmId).set({
+      type: "DIRECT",
+      title: "",
+      createdBy: ALICE_UID,
+      participantUids: [ALICE_UID, BOB_UID],
+      adminUids: [ALICE_UID],
+      lastMessageText: "",
+      lastMessageType: "TEXT",
+      lastMessageSenderId: "",
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+      createdAt: t1,
+      updatedAt: t1,
+    })
+  );
+
+  // Inline photo data URI succeeds
+  const sampleDataUri = "data:image/jpeg;base64," + "A".repeat(4096);
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc(dmId).collection("messages").doc("msg_photo").set({
+      participantUids: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      type: "IMAGE",
+      text: "",
+      mediaUrl: sampleDataUri,
+      mediaName: "photo.jpg",
+      mediaSize: 3072,
+      mediaMimeType: "image/jpeg",
+      readBy: [ALICE_UID],
+      edited: false,
+      deleted: false,
+      createdAt: t2,
+      updatedAt: t2,
+    })
+  );
+
+  // Chunked video upload succeeds for participant
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc(dmId)
+      .collection("media").doc("vid123").collection("chunks").doc("0").set({
+        participantUids: [ALICE_UID, BOB_UID],
+        senderId: ALICE_UID,
+        chunkIndex: 0,
+        totalChunks: 2,
+        data: "B".repeat(2048),
+        mimeType: "video/mp4",
+        fileName: "clip.mp4",
+        createdAt: t2,
+      })
+  );
+
+  // Bob (participant) can query chunks using participantUids filter
+  await assertSucceeds(
+    bobDb.collection("conversations").doc(dmId)
+      .collection("media").doc("vid123").collection("chunks")
+      .where("participantUids", "array-contains", BOB_UID)
+      .get()
+  );
+
+  // Non-participant Charlie cannot read or create chunks
+  await assertFails(
+    charlieDb.collection("conversations").doc(dmId)
+      .collection("media").doc("vid123").collection("chunks").doc("0").get()
+  );
+  await assertFails(
+    charlieDb.collection("conversations").doc(dmId)
+      .collection("media").doc("vid123").collection("chunks").doc("1").set({
+        participantUids: [ALICE_UID, BOB_UID],
+        senderId: CHARLIE_UID,
+        chunkIndex: 1,
+        totalChunks: 2,
+        data: "C".repeat(512),
+        mimeType: "video/mp4",
+        fileName: "clip.mp4",
+        createdAt: t2,
+      })
+  );
+});
+

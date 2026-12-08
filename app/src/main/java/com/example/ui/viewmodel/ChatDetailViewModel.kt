@@ -11,6 +11,8 @@ import com.example.data.model.Conversation
 import com.example.data.model.MessageType
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
+import com.example.data.preferences.AppPreferences
+import com.example.data.preferences.ThemePreferencesRepository
 import com.example.data.repository.AuthRepository
 import com.example.data.repository.ChatRepository
 import com.example.data.repository.MediaCategory
@@ -41,6 +43,7 @@ class ChatDetailViewModel(
     private val storageRepository: StorageRepository,
     val conversationId: String,
     val currentUserId: String,
+    private val preferencesRepository: ThemePreferencesRepository? = null,
 ) : ViewModel() {
 
     val conversation: StateFlow<UiState<Conversation?>> =
@@ -122,7 +125,14 @@ class ChatDetailViewModel(
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
+    private val _appPreferences = MutableStateFlow(AppPreferences())
+
     init {
+        viewModelScope.launch {
+            preferencesRepository?.preferences?.collect { prefs ->
+                _appPreferences.value = prefs
+            }
+        }
         viewModelScope.launch {
             conversation.collect { convState ->
                 if (convState is UiState.Success && convState.data != null) {
@@ -134,14 +144,14 @@ class ChatDetailViewModel(
             }
         }
         viewModelScope.launch {
-            combine(conversation, allMessages) { convState, msgState ->
-                convState to msgState
-            }.collect { (convState, msgState) ->
+            combine(conversation, allMessages, _appPreferences) { convState, msgState, prefs ->
+                Triple(convState, msgState, prefs)
+            }.collect { (convState, msgState, prefs) ->
                 val conv = (convState as? UiState.Success)?.data ?: return@collect
                 val msgs = (msgState as? UiState.Success)?.data ?: return@collect
                 val unread = msgs.filter { !it.readBy.contains(currentUserId) }
-                if (conv.unreadCountFor(currentUserId) > 0 || unread.isNotEmpty()) {
-                    chatRepository.markConversationRead(conv, unread)
+                if (conv.unreadCountFor(currentUserId) > 0 || (prefs.readReceiptsEnabled && unread.isNotEmpty())) {
+                    chatRepository.markConversationRead(conv, unread, sendReadReceipts = prefs.readReceiptsEnabled)
                 }
             }
         }
@@ -262,7 +272,9 @@ class ChatDetailViewModel(
                 uri = uri,
                 storagePath = "conversations/$conversationId/${category.folderName}",
                 category = category,
-                fallbackMime = fallbackMime
+                fallbackMime = fallbackMime,
+                participantUids = conv.participantUids,
+                highQualityImages = _appPreferences.value.highQualityMedia,
             ).collect { state ->
                 _uploadState.value = state
                 when (state) {
@@ -305,9 +317,16 @@ class ChatDetailViewModel(
     fun downloadAttachment(context: Context, message: ChatMessage) {
         val url = message.mediaUrl ?: return
         val name = message.mediaName ?: "siamchat_media_${message.id}"
-        storageRepository.enqueueDownload(context, url, name, message.mediaMimeType)
-            .onSuccess { _statusMessage.value = "Downloading $name..." }
-            .onFailure { _statusMessage.value = it.localizedMessage ?: "Download failed" }
+        viewModelScope.launch {
+            _statusMessage.value = "Saving $name..."
+            storageRepository.saveMediaToDownloads(context, url, name, message.mediaMimeType)
+                .onSuccess { msg -> _statusMessage.value = msg }
+                .onFailure { _statusMessage.value = it.localizedMessage ?: "Download failed" }
+        }
+    }
+
+    fun showStatusMessage(message: String) {
+        _statusMessage.value = message
     }
 
     fun updateGroupDetails(context: Context, newTitle: String, newImageUri: Uri?) {
