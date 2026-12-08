@@ -3,7 +3,10 @@ package com.example.data.repository
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
+import java.security.MessageDigest
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
@@ -466,6 +469,28 @@ class AuthRepository(
             }
         }
 
+        @Suppress("DEPRECATION")
+        private fun getAppSigningSha1(context: Context): String? = runCatching {
+            val pm = context.packageManager
+            val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+                info.signingInfo?.apkContentsSigners
+            } else {
+                val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+                info.signatures
+            }
+            val cert = signatures?.firstOrNull() ?: return null
+            val digest = MessageDigest.getInstance("SHA-1").digest(cert.toByteArray())
+            digest.joinToString(":") { "%02X".format(it) }
+        }.getOrNull()
+
+        private fun isReauthOrConfigMessage(message: String): Boolean =
+            message.contains("Developer console", ignoreCase = true) ||
+                message.contains("28444") ||
+                message.contains("[16]") ||
+                message.contains("16:") ||
+                message.contains("reauth", ignoreCase = true)
+
         fun onGoogleSignInClicked(
             context: Context,
             credentialManager: CredentialManager,
@@ -503,11 +528,13 @@ class AuthRepository(
                         val shouldFallbackToGoogleIdOption = primaryError is NoCredentialException ||
                             primaryError is GetCredentialProviderConfigurationException ||
                             primaryError is GetCredentialUnsupportedException ||
-                            primaryError is GetCredentialInterruptedException
+                            primaryError is GetCredentialInterruptedException ||
+                            (primaryError is GetCredentialCancellationException &&
+                                isReauthOrConfigMessage(primaryError.message.orEmpty()))
                         if (!shouldFallbackToGoogleIdOption) {
                             throw primaryError
                         }
-                        Log.w("Auth", "Primary GetSignInWithGoogleOption failed, trying GetGoogleIdOption fallback", primaryError)
+                        Log.w("Auth", "Primary GetSignInWithGoogleOption failed (${primaryError.message}), trying GetGoogleIdOption fallback", primaryError)
                         val fallbackRequest = GetCredentialRequest.Builder()
                             .addCredentialOption(
                                 GetGoogleIdOption.Builder()
@@ -542,13 +569,11 @@ class AuthRepository(
                 } catch (e: GetCredentialCancellationException) {
                     Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
                     val msg = e.message.orEmpty()
-                    val isConfigError = msg.contains("Developer console", ignoreCase = true) ||
-                        msg.contains("28444") ||
-                        msg.contains("16:") ||
-                        msg.contains("reauth", ignoreCase = true)
                     withContext(Dispatchers.Main.immediate) {
-                        if (isConfigError) {
-                            onAuthError("Google Sign-In configuration error: $msg")
+                        if (isReauthOrConfigMessage(msg)) {
+                            val sha1 = getAppSigningSha1(context)
+                            val shaHint = if (sha1 != null) "\nApp SHA-1: $sha1" else ""
+                            onAuthError("Google Sign-In configuration error: $msg$shaHint")
                         } else {
                             onAuthCancelled()
                         }
