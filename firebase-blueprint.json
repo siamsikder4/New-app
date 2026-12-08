@@ -1,0 +1,136 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public directory profile and presence state for a registered SiamChat user (PII is isolated in private settings).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID matching document ID." },
+        "username": { "type": "string", "description": "Unique display handle (3-24 chars)." },
+        "usernameLower": { "type": "string", "description": "Lowercase handle for case-insensitive search." },
+        "displayName": { "type": "string", "description": "User full or display name." },
+        "bio": { "type": "string", "description": "Optional status/bio text." },
+        "photoUrl": { "type": "string", "description": "Optional Firebase Storage avatar URL." },
+        "online": { "type": "boolean", "description": "Current online presence status." },
+        "lastSeen": { "type": "string", "format": "date-time", "description": "Last active server timestamp." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Update server timestamp." }
+      },
+      "required": ["uid", "username", "usernameLower", "displayName", "online", "createdAt", "updatedAt"]
+    },
+    "UsernameReservation": {
+      "title": "UsernameReservation",
+      "description": "Unique username reservation mapping lowercase username to owner UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Reservation server timestamp." }
+      },
+      "required": ["uid", "createdAt"]
+    },
+    "PrivateUserSettings": {
+      "title": "PrivateUserSettings",
+      "description": "Private user PII, FCM token, notification preferences, and blocked user list.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "description": "User email address." },
+        "fcmToken": { "type": "string", "description": "Current Firebase Cloud Messaging device token." },
+        "notifyDirect": { "type": "boolean", "description": "Enable direct message notifications." },
+        "notifyGroup": { "type": "boolean", "description": "Enable group message notifications." },
+        "blockedUids": { "type": "array", "description": "Bounded list of blocked user UIDs." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Update server timestamp." }
+      },
+      "required": ["notifyDirect", "notifyGroup", "blockedUids", "createdAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Direct 1:1 or Group conversation metadata, participants, roles, and unread counters.",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["DIRECT", "GROUP"] },
+        "title": { "type": "string", "description": "Group title (or empty for DIRECT)." },
+        "photoUrl": { "type": "string", "description": "Optional group avatar URL." },
+        "createdBy": { "type": "string", "description": "Creator UID." },
+        "participantUids": { "type": "array", "description": "Bounded participant UIDs (2..100)." },
+        "adminUids": { "type": "array", "description": "Bounded admin UIDs (1..50)." },
+        "lastMessageText": { "type": "string", "description": "Preview of most recent message." },
+        "lastMessageType": { "type": "string", "enum": ["TEXT", "IMAGE", "VIDEO", "DOCUMENT", "AUDIO", "SYSTEM"] },
+        "lastMessageSenderId": { "type": "string", "description": "UID of last message sender." },
+        "lastMessageAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last message." },
+        "unreadCounts": { "type": "object", "description": "Per-UID unread count map." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Update server timestamp." }
+      },
+      "required": ["type", "title", "createdBy", "participantUids", "adminUids", "lastMessageText", "lastMessageType", "lastMessageSenderId", "unreadCounts", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Real-time message inside a conversation with media metadata, reply reference, edit/delete state, and read receipts.",
+      "type": "object",
+      "properties": {
+        "participantUids": { "type": "array", "description": "Denormalized participant UIDs matching parent conversation." },
+        "senderId": { "type": "string", "description": "Author UID." },
+        "senderName": { "type": "string", "description": "Author display name snapshot." },
+        "senderPhotoUrl": { "type": "string", "description": "Optional author avatar URL." },
+        "type": { "type": "string", "enum": ["TEXT", "IMAGE", "VIDEO", "DOCUMENT", "AUDIO", "SYSTEM"] },
+        "text": { "type": "string", "description": "Message body or caption." },
+        "mediaUrl": { "type": "string", "description": "Optional Firebase Storage download URL." },
+        "mediaName": { "type": "string", "description": "Optional original filename." },
+        "mediaSize": { "type": "integer", "description": "Optional file size in bytes." },
+        "mediaMimeType": { "type": "string", "description": "Optional MIME type." },
+        "audioDurationMs": { "type": "integer", "description": "Optional voice message duration in ms." },
+        "replyToMessageId": { "type": "string", "description": "Optional replied message ID." },
+        "replyToSenderName": { "type": "string", "description": "Optional replied sender name." },
+        "replyToPreview": { "type": "string", "description": "Optional replied preview snippet." },
+        "readBy": { "type": "array", "description": "List of UIDs who read this message." },
+        "edited": { "type": "boolean", "description": "Whether the message was edited." },
+        "deleted": { "type": "boolean", "description": "Whether the message was deleted." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of update." }
+      },
+      "required": ["participantUids", "senderId", "senderName", "type", "text", "readBy", "edited", "deleted", "createdAt", "updatedAt"]
+    },
+    "UserReport": {
+      "title": "UserReport",
+      "description": "Immutable abuse/safety report submitted by an authenticated user.",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string", "description": "Submitting user UID." },
+        "reportedUserId": { "type": "string", "description": "Target user UID." },
+        "conversationId": { "type": "string", "description": "Optional related conversation ID." },
+        "messageId": { "type": "string", "description": "Optional related message ID." },
+        "reason": { "type": "string", "description": "Short reason category." },
+        "details": { "type": "string", "description": "Optional user explanation." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation server timestamp." }
+      },
+      "required": ["reporterId", "reportedUserId", "reason", "details", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public directory profiles and online presence."
+    },
+    "/usernames/{username}": {
+      "schema": { "$ref": "#/entities/UsernameReservation" },
+      "description": "Unique lowercase username reservation map."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/PrivateUserSettings" },
+      "description": "Owner-only PII, FCM tokens, notification preferences, and blocked UIDs."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Direct and group chat rooms."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages belonging to a conversation with denormalized participantUids."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/UserReport" },
+      "description": "Safety reports submitted by users."
+    }
+  }
+}

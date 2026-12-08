@@ -1,0 +1,385 @@
+package com.example.ui.viewmodel
+
+import android.content.Context
+import android.net.Uri
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.firebase.unwrapFirestoreError
+import com.example.data.model.ChatMessage
+import com.example.data.model.Conversation
+import com.example.data.model.MessageType
+import com.example.data.model.UiState
+import com.example.data.model.UserProfile
+import com.example.data.repository.AuthRepository
+import com.example.data.repository.ChatRepository
+import com.example.data.repository.MediaCategory
+import com.example.data.repository.StorageRepository
+import com.example.data.repository.UploadState
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+data class PaginatedMessagesState(
+    val visibleMessages: List<ChatMessage> = emptyList(),
+    val hasOlderMessages: Boolean = false,
+    val totalCount: Int = 0,
+)
+
+class ChatDetailViewModel(
+    private val chatRepository: ChatRepository,
+    private val authRepository: AuthRepository,
+    private val storageRepository: StorageRepository,
+    val conversationId: String,
+    val currentUserId: String,
+) : ViewModel() {
+
+    val conversation: StateFlow<UiState<Conversation?>> =
+        chatRepository.observeConversation(conversationId)
+            .map<Conversation?, UiState<Conversation?>> { UiState.Success(it) }
+            .catch { error ->
+                val root = unwrapFirestoreError(error)
+                Log.w(TAG, "Error observing conversation", root)
+                emit(UiState.Error(root.localizedMessage ?: "Failed to load conversation"))
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = UiState.Loading
+            )
+
+    private val allMessages: StateFlow<UiState<List<ChatMessage>>> =
+        chatRepository.observeMessages(conversationId, currentUserId)
+            .map<List<ChatMessage>, UiState<List<ChatMessage>>> { UiState.Success(it) }
+            .catch { error ->
+                val root = unwrapFirestoreError(error)
+                Log.w(TAG, "Error observing messages", root)
+                emit(UiState.Error(root.localizedMessage ?: "Failed to load messages"))
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = UiState.Loading
+            )
+
+    private val _pageLimit = MutableStateFlow(PAGE_SIZE)
+    private val _inChatSearchQuery = MutableStateFlow("")
+    val inChatSearchQuery: StateFlow<String> = _inChatSearchQuery.asStateFlow()
+
+    val messagesState: StateFlow<UiState<PaginatedMessagesState>> = combine(
+        allMessages,
+        _pageLimit,
+        _inChatSearchQuery,
+    ) { msgState, limit, search ->
+        when (msgState) {
+            is UiState.Loading -> UiState.Loading
+            is UiState.Error -> msgState
+            is UiState.Success -> {
+                val q = search.trim().lowercase()
+                val baseList = if (q.isEmpty()) {
+                    msgState.data
+                } else {
+                    msgState.data.filter { !it.deleted && (it.text.lowercase().contains(q) || (it.mediaName?.lowercase()?.contains(q) == true)) }
+                }
+                val total = baseList.size
+                val visible = if (total > limit) baseList.takeLast(limit) else baseList
+                UiState.Success(
+                    PaginatedMessagesState(
+                        visibleMessages = visible,
+                        hasOlderMessages = total > limit,
+                        totalCount = total
+                    )
+                )
+            }
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = UiState.Loading
+    )
+
+    private val _memberProfiles = MutableStateFlow<Map<String, UserProfile>>(emptyMap())
+    val memberProfiles: StateFlow<Map<String, UserProfile>> = _memberProfiles.asStateFlow()
+
+    private val _replyingTo = MutableStateFlow<ChatMessage?>(null)
+    val replyingTo: StateFlow<ChatMessage?> = _replyingTo.asStateFlow()
+
+    private val _editingMessage = MutableStateFlow<ChatMessage?>(null)
+    val editingMessage: StateFlow<ChatMessage?> = _editingMessage.asStateFlow()
+
+    private val _uploadState = MutableStateFlow<UploadState?>(null)
+    val uploadState: StateFlow<UploadState?> = _uploadState.asStateFlow()
+
+    private val _statusMessage = MutableStateFlow<String?>(null)
+    val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            conversation.collect { convState ->
+                if (convState is UiState.Success && convState.data != null) {
+                    val uids = convState.data.participantUids
+                    chatRepository.getUsersByIds(uids).onSuccess { map ->
+                        _memberProfiles.value = map
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            combine(conversation, allMessages) { convState, msgState ->
+                convState to msgState
+            }.collect { (convState, msgState) ->
+                val conv = (convState as? UiState.Success)?.data ?: return@collect
+                val msgs = (msgState as? UiState.Success)?.data ?: return@collect
+                val unread = msgs.filter { !it.readBy.contains(currentUserId) }
+                if (conv.unreadCountFor(currentUserId) > 0 || unread.isNotEmpty()) {
+                    chatRepository.markConversationRead(conv, unread)
+                }
+            }
+        }
+    }
+
+    fun loadOlderMessages() {
+        _pageLimit.value += PAGE_SIZE
+    }
+
+    fun updateSearchQuery(query: String) {
+        _inChatSearchQuery.value = query
+    }
+
+    fun setReplyingTo(message: ChatMessage?) {
+        _editingMessage.value = null
+        _replyingTo.value = message
+    }
+
+    fun setEditingMessage(message: ChatMessage?) {
+        _replyingTo.value = null
+        _editingMessage.value = message
+    }
+
+    fun sendTextOrSaveEdit(text: String, sender: UserProfile) {
+        val editing = _editingMessage.value
+        if (editing != null) {
+            viewModelScope.launch {
+                chatRepository.editMessage(conversationId, editing.id, text)
+                    .onSuccess { _editingMessage.value = null }
+                    .onFailure { _statusMessage.value = it.localizedMessage ?: "Failed to edit message" }
+            }
+            return
+        }
+
+        val conv = (conversation.value as? UiState.Success)?.data ?: return
+        val reply = _replyingTo.value
+        viewModelScope.launch {
+            chatRepository.sendMessage(
+                conversation = conv,
+                sender = sender,
+                type = MessageType.TEXT,
+                text = text,
+                replyTo = reply,
+            ).onSuccess {
+                _replyingTo.value = null
+            }.onFailure {
+                _statusMessage.value = it.localizedMessage ?: "Failed to send message"
+            }
+        }
+    }
+
+    fun sendMediaMessage(
+        context: Context,
+        uri: Uri,
+        messageType: MessageType,
+        caption: String,
+        sender: UserProfile,
+        audioDurationMs: Long? = null,
+    ) {
+        val conv = (conversation.value as? UiState.Success)?.data ?: return
+        val category = when (messageType) {
+            MessageType.IMAGE -> MediaCategory.IMAGE
+            MessageType.VIDEO -> MediaCategory.VIDEO
+            MessageType.DOCUMENT -> MediaCategory.DOCUMENT
+            MessageType.AUDIO -> MediaCategory.AUDIO
+            else -> MediaCategory.DOCUMENT
+        }
+        val fallbackMime = when (messageType) {
+            MessageType.IMAGE -> "image/jpeg"
+            MessageType.VIDEO -> "video/mp4"
+            MessageType.AUDIO -> "audio/mp4"
+            else -> "application/octet-stream"
+        }
+        val reply = _replyingTo.value
+
+        viewModelScope.launch {
+            storageRepository.uploadFile(
+                context = context,
+                uri = uri,
+                storagePath = "conversations/$conversationId/${category.folderName}",
+                category = category,
+                fallbackMime = fallbackMime
+            ).collect { state ->
+                _uploadState.value = state
+                when (state) {
+                    is UploadState.Success -> {
+                        chatRepository.sendMessage(
+                            conversation = conv,
+                            sender = sender,
+                            type = messageType,
+                            text = caption,
+                            mediaUrl = state.downloadUrl,
+                            mediaName = state.fileName,
+                            mediaSize = state.fileSize,
+                            mediaMimeType = state.mimeType,
+                            audioDurationMs = audioDurationMs,
+                            replyTo = reply,
+                        ).onSuccess {
+                            _replyingTo.value = null
+                        }.onFailure {
+                            _statusMessage.value = it.localizedMessage ?: "Failed to send media message"
+                        }
+                        _uploadState.value = null
+                    }
+                    is UploadState.Error -> {
+                        _statusMessage.value = state.message
+                        _uploadState.value = null
+                    }
+                    is UploadState.Progress -> Unit
+                }
+            }
+        }
+    }
+
+    fun deleteMessage(messageId: String) {
+        viewModelScope.launch {
+            chatRepository.deleteMessage(conversationId, messageId)
+                .onFailure { _statusMessage.value = it.localizedMessage ?: "Failed to delete message" }
+        }
+    }
+
+    fun downloadAttachment(context: Context, message: ChatMessage) {
+        val url = message.mediaUrl ?: return
+        val name = message.mediaName ?: "siamchat_media_${message.id}"
+        storageRepository.enqueueDownload(context, url, name, message.mediaMimeType)
+            .onSuccess { _statusMessage.value = "Downloading $name..." }
+            .onFailure { _statusMessage.value = it.localizedMessage ?: "Download failed" }
+    }
+
+    fun updateGroupDetails(context: Context, newTitle: String, newImageUri: Uri?) {
+        val conv = (conversation.value as? UiState.Success)?.data ?: return
+        viewModelScope.launch {
+            if (newImageUri != null) {
+                storageRepository.uploadFile(
+                    context = context,
+                    uri = newImageUri,
+                    storagePath = "groups/${conv.id}",
+                    category = MediaCategory.GROUP_AVATAR,
+                    fallbackMime = "image/jpeg"
+                ).collect { state ->
+                    _uploadState.value = state
+                    if (state is UploadState.Success) {
+                        chatRepository.updateGroupDetails(conv.id, newTitle, state.downloadUrl)
+                            .onSuccess { _statusMessage.value = "Group updated." }
+                            .onFailure { _statusMessage.value = it.localizedMessage ?: "Update failed" }
+                        _uploadState.value = null
+                    } else if (state is UploadState.Error) {
+                        _statusMessage.value = state.message
+                        _uploadState.value = null
+                    }
+                }
+            } else {
+                chatRepository.updateGroupDetails(conv.id, newTitle, conv.photoUrl)
+                    .onSuccess { _statusMessage.value = "Group updated." }
+                    .onFailure { _statusMessage.value = it.localizedMessage ?: "Update failed" }
+            }
+        }
+    }
+
+    fun addMember(user: UserProfile) {
+        val conv = (conversation.value as? UiState.Success)?.data ?: return
+        if (conv.participantUids.contains(user.uid)) return
+        viewModelScope.launch {
+            val updatedMembers = conv.participantUids + user.uid
+            chatRepository.updateGroupMembers(
+                conversation = conv,
+                newParticipantUids = updatedMembers,
+                newAdminUids = conv.adminUids,
+                systemNote = "${user.displayName.ifBlank { user.username }} joined the group"
+            ).onFailure { _statusMessage.value = it.localizedMessage ?: "Failed to add member" }
+        }
+    }
+
+    fun removeMember(targetUid: String) {
+        val conv = (conversation.value as? UiState.Success)?.data ?: return
+        if (targetUid == conv.createdBy) {
+            _statusMessage.value = "Group creator cannot be removed."
+            return
+        }
+        viewModelScope.launch {
+            val updatedMembers = conv.participantUids.filter { it != targetUid }
+            val updatedAdmins = conv.adminUids.filter { it != targetUid }
+            chatRepository.updateGroupMembers(
+                conversation = conv,
+                newParticipantUids = updatedMembers,
+                newAdminUids = updatedAdmins,
+                systemNote = "A member was removed"
+            ).onFailure { _statusMessage.value = it.localizedMessage ?: "Failed to remove member" }
+        }
+    }
+
+    fun toggleAdminRole(targetUid: String) {
+        val conv = (conversation.value as? UiState.Success)?.data ?: return
+        if (targetUid == conv.createdBy) {
+            _statusMessage.value = "Group creator remains an admin."
+            return
+        }
+        viewModelScope.launch {
+            val updatedAdmins = if (conv.adminUids.contains(targetUid)) {
+                conv.adminUids.filter { it != targetUid }
+            } else {
+                conv.adminUids + targetUid
+            }
+            chatRepository.updateGroupMembers(
+                conversation = conv,
+                newParticipantUids = conv.participantUids,
+                newAdminUids = updatedAdmins,
+                systemNote = "Group admin roles updated"
+            ).onFailure { _statusMessage.value = it.localizedMessage ?: "Failed to update admin role" }
+        }
+    }
+
+    suspend fun leaveGroup(): Result<Unit> {
+        val conv = (conversation.value as? UiState.Success)?.data
+            ?: return Result.failure(IllegalStateException("Conversation not loaded"))
+        return chatRepository.leaveGroup(conv)
+    }
+
+    fun reportMessageOrUser(reportedUid: String, messageId: String?, reason: String, details: String) {
+        viewModelScope.launch {
+            authRepository.submitReport(reportedUid, conversationId, messageId, reason, details)
+                .onSuccess { _statusMessage.value = "Report submitted." }
+                .onFailure { _statusMessage.value = it.localizedMessage ?: "Failed to report" }
+        }
+    }
+
+    fun blockUser(targetUid: String) {
+        viewModelScope.launch {
+            authRepository.blockUser(targetUid)
+                .onSuccess { _statusMessage.value = "User blocked." }
+                .onFailure { _statusMessage.value = it.localizedMessage ?: "Failed to block user" }
+        }
+    }
+
+    fun clearStatusMessage() {
+        _statusMessage.value = null
+    }
+
+    private companion object {
+        const val TAG = "ChatDetailVM"
+        const val STOP_TIMEOUT_MILLIS = 5000L
+        const val PAGE_SIZE = 30
+    }
+}

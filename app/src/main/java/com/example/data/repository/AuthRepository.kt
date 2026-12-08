@@ -1,0 +1,491 @@
+package com.example.data.repository
+
+import android.app.Activity
+import android.content.Context
+import android.util.Log
+import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import com.example.R
+import com.example.data.firebase.OperationType
+import com.example.data.firebase.handleFirestoreError
+import com.example.data.model.PrivateUserSettings
+import com.example.data.model.UserProfile
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+
+class AuthRepository(
+    private val db: FirebaseFirestore,
+    private val auth: FirebaseAuth = Firebase.auth,
+) {
+    constructor(context: Context) : this(
+        FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id)
+        )
+    )
+
+    fun authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
+        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+            trySend(firebaseAuth.currentUser)
+        }
+        auth.addAuthStateListener(listener)
+        awaitClose { auth.removeAuthStateListener(listener) }
+    }
+
+    fun currentUser(): FirebaseUser? = auth.currentUser
+
+    private fun requireUserId(): String =
+        auth.currentUser?.uid
+            ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+
+    fun observeUserProfile(uid: String): Flow<UserProfile?> =
+        db.collection("users").document(uid)
+            .snapshots()
+            .map { snapshot ->
+                if (snapshot.exists()) {
+                    snapshot.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                } else {
+                    null
+                }
+            }
+            .catch { error ->
+                if (error is CancellationException) throw error
+                handleFirestoreError(error, OperationType.GET, "users/$uid")
+                throw error
+            }
+
+    fun observePrivateSettings(uid: String): Flow<PrivateUserSettings?> =
+        db.collection("users").document(uid).collection("private").document("settings")
+            .snapshots()
+            .map { snapshot ->
+                if (snapshot.exists()) {
+                    snapshot.toObject(PrivateUserSettings::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                } else {
+                    null
+                }
+            }
+            .catch { error ->
+                if (error is CancellationException) throw error
+                handleFirestoreError(error, OperationType.GET, "users/$uid/private/settings")
+                throw error
+            }
+
+    suspend fun isUsernameAvailable(rawUsername: String, currentUid: String): Result<Boolean> {
+        val normalized = normalizeUsername(rawUsername)
+        if (!USERNAME_REGEX.matches(normalized)) {
+            return Result.failure(IllegalArgumentException("Username must be 3-24 lowercase letters, numbers, or underscores."))
+        }
+        return try {
+            val snap = db.collection("usernames").document(normalized).get().await()
+            val available = !snap.exists() || snap.getString("uid") == currentUid
+            Result.success(available)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, "usernames/$normalized")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveUserProfile(
+        usernameInput: String,
+        displayNameInput: String,
+        bioInput: String,
+        photoUrl: String?,
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("User must be signed in."))
+        val normalized = normalizeUsername(usernameInput)
+        val trimmedName = displayNameInput.trim()
+        val trimmedBio = bioInput.trim()
+
+        if (!USERNAME_REGEX.matches(normalized)) {
+            return Result.failure(IllegalArgumentException("Username must be 3-24 characters using letters, numbers, or underscores."))
+        }
+        if (trimmedName.isEmpty() || trimmedName.length > 60) {
+            return Result.failure(IllegalArgumentException("Display name must be between 1 and 60 characters."))
+        }
+        if (trimmedBio.length > 200) {
+            return Result.failure(IllegalArgumentException("Bio cannot exceed 200 characters."))
+        }
+
+        val userDocRef = db.collection("users").document(uid)
+        val privateDocRef = userDocRef.collection("private").document("settings")
+        val newUsernameRef = db.collection("usernames").document(normalized)
+
+        return try {
+            val existingUserSnap = userDocRef.get().await()
+            val oldUsernameLower = existingUserSnap.getString("usernameLower")
+            val usernameSnap = newUsernameRef.get().await()
+            if (usernameSnap.exists() && usernameSnap.getString("uid") != uid) {
+                return Result.failure(IllegalStateException("That @username is already taken."))
+            }
+
+            if (oldUsernameLower != normalized) {
+                if (!usernameSnap.exists()) {
+                    newUsernameRef.set(
+                        mapOf(
+                            "uid" to uid,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+                if (!oldUsernameLower.isNullOrBlank()) {
+                    try {
+                        db.collection("usernames").document(oldUsernameLower).delete().await()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Old username cleanup skipped: ${e.message}")
+                    }
+                }
+            }
+
+            if (!existingUserSnap.exists()) {
+                val createPayload = mutableMapOf<String, Any>(
+                    "uid" to uid,
+                    "username" to normalized,
+                    "usernameLower" to normalized,
+                    "displayName" to trimmedName,
+                    "bio" to trimmedBio,
+                    "online" to true,
+                    "lastSeen" to FieldValue.serverTimestamp(),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                if (!photoUrl.isNullOrBlank()) {
+                    createPayload["photoUrl"] = photoUrl
+                }
+                userDocRef.set(createPayload).await()
+            } else {
+                val updatePayload = mutableMapOf<String, Any>(
+                    "username" to normalized,
+                    "usernameLower" to normalized,
+                    "displayName" to trimmedName,
+                    "bio" to trimmedBio,
+                    "online" to true,
+                    "lastSeen" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                if (!photoUrl.isNullOrBlank()) {
+                    updatePayload["photoUrl"] = photoUrl
+                }
+                userDocRef.update(updatePayload).await()
+            }
+
+            val privateSnap = privateDocRef.get().await()
+            val email = auth.currentUser?.email ?: ""
+            if (!privateSnap.exists()) {
+                val privatePayload = mutableMapOf<String, Any>(
+                    "notifyDirect" to true,
+                    "notifyGroup" to true,
+                    "blockedUids" to emptyList<String>(),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                if (email.isNotBlank()) {
+                    privatePayload["email"] = email
+                }
+                privateDocRef.set(privatePayload).await()
+            } else if (email.isNotBlank() && privateSnap.getString("email").isNullOrBlank()) {
+                privateDocRef.update(
+                    mapOf(
+                        "email" to email,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "users/$uid")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setOnlinePresence(online: Boolean): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        val userDocRef = db.collection("users").document(uid)
+        return try {
+            val snap = userDocRef.get().await()
+            if (!snap.exists()) return Result.success(Unit)
+            userDocRef.update(
+                mapOf(
+                    "online" to online,
+                    "lastSeen" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/$uid")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateNotificationPreferences(notifyDirect: Boolean, notifyGroup: Boolean): Result<Unit> {
+        val uid = requireUserId()
+        val path = "users/$uid/private/settings"
+        return try {
+            db.document(path).update(
+                mapOf(
+                    "notifyDirect" to notifyDirect,
+                    "notifyGroup" to notifyGroup,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateFcmToken(token: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        if (token.isBlank() || token.length > 512) return Result.success(Unit)
+        val path = "users/$uid/private/settings"
+        return try {
+            val docRef = db.document(path)
+            if (docRef.get().await().exists()) {
+                docRef.update(
+                    mapOf(
+                        "fcmToken" to token,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun blockUser(targetUid: String): Result<Unit> {
+        val uid = requireUserId()
+        if (targetUid.isBlank() || targetUid == uid) {
+            return Result.failure(IllegalArgumentException("Invalid target user."))
+        }
+        val path = "users/$uid/private/settings"
+        return try {
+            db.document(path).update(
+                mapOf(
+                    "blockedUids" to FieldValue.arrayUnion(targetUid),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun unblockUser(targetUid: String): Result<Unit> {
+        val uid = requireUserId()
+        val path = "users/$uid/private/settings"
+        return try {
+            db.document(path).update(
+                mapOf(
+                    "blockedUids" to FieldValue.arrayRemove(targetUid),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun submitReport(
+        reportedUserId: String,
+        conversationId: String?,
+        messageId: String?,
+        reason: String,
+        details: String,
+    ): Result<Unit> {
+        val uid = requireUserId()
+        val trimmedReason = reason.trim()
+        val trimmedDetails = details.trim()
+        if (trimmedReason.length < 2 || trimmedReason.length > 100) {
+            return Result.failure(IllegalArgumentException("Please select or enter a valid reason."))
+        }
+        if (trimmedDetails.length > 1000) {
+            return Result.failure(IllegalArgumentException("Report details cannot exceed 1000 characters."))
+        }
+        val docRef = db.collection("reports").document()
+        return try {
+            val payload = mutableMapOf<String, Any>(
+                "reporterId" to uid,
+                "reportedUserId" to reportedUserId,
+                "reason" to trimmedReason,
+                "details" to trimmedDetails,
+                "createdAt" to FieldValue.serverTimestamp(),
+            )
+            if (!conversationId.isNullOrBlank()) payload["conversationId"] = conversationId
+            if (!messageId.isNullOrBlank()) payload["messageId"] = messageId
+            docRef.set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    companion object {
+        private const val TAG = "AuthRepository"
+        val USERNAME_REGEX = Regex("^[a-z0-9_]{3,24}$")
+
+        fun normalizeUsername(raw: String): String =
+            raw.trim().removePrefix("@").lowercase()
+
+        fun attemptAutoSignIn(
+            context: Context,
+            credentialManager: CredentialManager,
+            onAuthSuccess: () -> Unit,
+            onUnauthenticated: () -> Unit,
+            scope: CoroutineScope,
+        ) {
+            if (Firebase.auth.currentUser != null) {
+                onAuthSuccess()
+                return
+            }
+            val clientId = try {
+                context.getString(R.string.default_web_client_id)
+            } catch (_: Exception) {
+                onUnauthenticated()
+                return
+            }
+            val googleIdOption = GetGoogleIdOption.Builder()
+                .setFilterByAuthorizedAccounts(true)
+                .setServerClientId(clientId)
+                .setAutoSelectEnabled(true)
+                .build()
+            val request = GetCredentialRequest.Builder()
+                .addCredentialOption(googleIdOption)
+                .build()
+            scope.launch {
+                try {
+                    val cred = credentialManager.getCredential(context, request).credential
+                    if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                        val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
+                        Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                        onAuthSuccess()
+                    } else {
+                        onUnauthenticated()
+                    }
+                } catch (_: Exception) {
+                    onUnauthenticated()
+                }
+            }
+        }
+
+        fun onGoogleSignInClicked(
+            context: Context,
+            credentialManager: CredentialManager,
+            onAuthSuccess: () -> Unit,
+            onAuthError: (String) -> Unit,
+            scope: CoroutineScope,
+            onAuthCancelled: () -> Unit = {},
+        ) {
+            val clientId = try {
+                context.getString(R.string.default_web_client_id)
+            } catch (_: Exception) {
+                onAuthError("Google Sign-In configuration missing: default_web_client_id not found.")
+                return
+            }
+            val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+            val request = GetCredentialRequest.Builder()
+                .addCredentialOption(signInOption)
+                .build()
+            scope.launch {
+                try {
+                    val activity = context as? Activity
+                        ?: run {
+                            onAuthError("Activity context is required for Google Sign-In.")
+                            return@launch
+                        }
+                    val cred = credentialManager.getCredential(activity, request).credential
+                    if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                        val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
+                        Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                        onAuthSuccess()
+                    } else {
+                        onAuthError("Unexpected credential type returned.")
+                    }
+                } catch (e: GetCredentialCancellationException) {
+                    Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
+                    onAuthCancelled()
+                } catch (e: Exception) {
+                    Log.e("Auth", "Google Sign-In failed", e)
+                    onAuthError(e.localizedMessage ?: "Sign in failed.")
+                }
+            }
+        }
+
+        fun signOut(
+            credentialManager: CredentialManager,
+            scope: CoroutineScope,
+            onBeforeSignOut: suspend () -> Unit = {},
+            onSignOutComplete: () -> Unit = {},
+        ) {
+            scope.launch {
+                withContext(NonCancellable) {
+                    try {
+                        onBeforeSignOut()
+                    } catch (e: Exception) {
+                        Log.w("Auth", "Pre-signout cleanup warning: ${e.message}")
+                    }
+                    try {
+                        credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                    } catch (e: Exception) {
+                        Log.w("Auth", "Failed to clear credential state: ${e.message}")
+                    } finally {
+                        Firebase.auth.signOut()
+                        onSignOutComplete()
+                    }
+                }
+            }
+        }
+    }
+}

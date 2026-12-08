@@ -1,0 +1,6 @@
+{
+  "name": "SiamChat",
+  "description": "Real-time native Android messaging application with Firebase Auth, Cloud Firestore, Firebase Storage, group chats, and media sharing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

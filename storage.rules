@@ -1,0 +1,44 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidImage() {
+      return request.resource.size > 0 &&
+             request.resource.size <= 10 * 1024 * 1024 &&
+             request.resource.contentType.matches('image/.*');
+    }
+
+    function isValidChatMedia() {
+      return request.resource.size > 0 &&
+             request.resource.size <= 50 * 1024 * 1024 &&
+             (request.resource.contentType.matches('image/.*') ||
+              request.resource.contentType.matches('video/.*') ||
+              request.resource.contentType.matches('audio/.*') ||
+              request.resource.contentType == 'application/pdf' ||
+              request.resource.contentType.matches('application/.*') ||
+              request.resource.contentType.matches('text/.*'));
+    }
+
+    // User profile avatars: owner write only, signed-in read
+    match /avatars/{userId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && request.auth.uid == userId && isValidImage();
+    }
+
+    // Group avatars: authenticated write with image size/type validation
+    match /groups/{conversationId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && isValidImage();
+    }
+
+    // Conversation media attachments (images, videos, documents, voice messages)
+    match /conversations/{conversationId}/{mediaType}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && isValidChatMedia();
+    }
+  }
+}
