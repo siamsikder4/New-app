@@ -544,7 +544,16 @@ class AuthRepository(
                                     .build()
                             )
                             .build()
-                        credentialManager.getCredential(activity, fallbackRequest).credential
+                        try {
+                            credentialManager.getCredential(activity, fallbackRequest).credential
+                        } catch (fallbackError: Exception) {
+                            if (primaryError is GetCredentialCancellationException &&
+                                isReauthOrConfigMessage(primaryError.message.orEmpty())
+                            ) {
+                                throw primaryError
+                            }
+                            throw fallbackError
+                        }
                     }
 
                     if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
@@ -571,17 +580,21 @@ class AuthRepository(
                     val msg = e.message.orEmpty()
                     withContext(Dispatchers.Main.immediate) {
                         if (isReauthOrConfigMessage(msg)) {
-                            val sha1 = getAppSigningSha1(context)
-                            val shaHint = if (sha1 != null) "\nApp SHA-1: $sha1" else ""
-                            onAuthError("Google Sign-In configuration error: $msg$shaHint")
+                            val sha1 = getAppSigningSha1(context) ?: "unknown"
+                            onAuthError(
+                                "Google Sign-In failed: $msg\nApp SHA-1: $sha1\nExpected SHA-1: EA:51:F0:37:CD:FA:C1:40:9B:22:D7:6B:2B:78:FD:E2:B3:2A:CB:36"
+                            )
                         } else {
                             onAuthCancelled()
                         }
                     }
                 } catch (e: Exception) {
                     Log.e("Auth", "Google Sign-In failed", e)
+                    val sha1 = getAppSigningSha1(context) ?: "unknown"
                     withContext(Dispatchers.Main.immediate) {
-                        onAuthError(e.localizedMessage ?: "Sign in failed. Please try again.")
+                        onAuthError(
+                            "${e.localizedMessage ?: "Sign in failed."}\nApp SHA-1: $sha1"
+                        )
                     }
                 }
             }
