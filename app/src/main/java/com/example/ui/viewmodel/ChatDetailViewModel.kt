@@ -22,9 +22,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class PaginatedMessagesState(
     val visibleMessages: List<ChatMessage> = emptyList(),
@@ -162,20 +165,58 @@ class ChatDetailViewModel(
         _editingMessage.value = message
     }
 
-    fun sendTextOrSaveEdit(text: String, sender: UserProfile) {
+    private suspend fun resolveConversationOrNotify(): Conversation? {
+        val state = if (conversation.value is UiState.Loading) {
+            withTimeoutOrNull(5000L) {
+                conversation.filter { it !is UiState.Loading }.first()
+            } ?: conversation.value
+        } else {
+            conversation.value
+        }
+        return when (state) {
+            is UiState.Success -> {
+                if (state.data == null) {
+                    _statusMessage.value = "Conversation not found. Go back and open the chat again."
+                }
+                state.data
+            }
+            is UiState.Error -> {
+                _statusMessage.value = state.message
+                null
+            }
+            is UiState.Loading -> {
+                _statusMessage.value = "Conversation is still syncing. Please try again."
+                null
+            }
+        }
+    }
+
+    fun sendTextOrSaveEdit(
+        text: String,
+        sender: UserProfile,
+        onSendFailed: (String) -> Unit = {},
+    ) {
+        if (text.trim().isEmpty()) return
         val editing = _editingMessage.value
         if (editing != null) {
             viewModelScope.launch {
                 chatRepository.editMessage(conversationId, editing.id, text)
                     .onSuccess { _editingMessage.value = null }
-                    .onFailure { _statusMessage.value = it.localizedMessage ?: "Failed to edit message" }
+                    .onFailure {
+                        _statusMessage.value = it.localizedMessage ?: "Failed to edit message"
+                        onSendFailed(text)
+                    }
             }
             return
         }
 
-        val conv = (conversation.value as? UiState.Success)?.data ?: return
         val reply = _replyingTo.value
         viewModelScope.launch {
+            val conv = resolveConversationOrNotify()
+            if (conv == null) {
+                onSendFailed(text)
+                return@launch
+            }
             chatRepository.sendMessage(
                 conversation = conv,
                 sender = sender,
@@ -186,6 +227,7 @@ class ChatDetailViewModel(
                 _replyingTo.value = null
             }.onFailure {
                 _statusMessage.value = it.localizedMessage ?: "Failed to send message"
+                onSendFailed(text)
             }
         }
     }
@@ -198,7 +240,6 @@ class ChatDetailViewModel(
         sender: UserProfile,
         audioDurationMs: Long? = null,
     ) {
-        val conv = (conversation.value as? UiState.Success)?.data ?: return
         val category = when (messageType) {
             MessageType.IMAGE -> MediaCategory.IMAGE
             MessageType.VIDEO -> MediaCategory.VIDEO
@@ -215,6 +256,7 @@ class ChatDetailViewModel(
         val reply = _replyingTo.value
 
         viewModelScope.launch {
+            val conv = resolveConversationOrNotify() ?: return@launch
             storageRepository.uploadFile(
                 context = context,
                 uri = uri,

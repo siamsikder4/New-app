@@ -110,6 +110,7 @@ fun PeopleDiscoverScreen(
     val actionMessage by viewModel.actionMessage.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var showContactsConsentDialog by remember { mutableStateOf(false) }
+    var isOpeningChat by remember { mutableStateOf(false) }
 
     val contactsPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -277,9 +278,21 @@ fun PeopleDiscoverScreen(
                                             user = user,
                                             onViewProfile = { onOpenUserProfile(user.uid) },
                                             onStartChat = {
-                                                scope.launch {
-                                                    viewModel.openDirectChat(user)
-                                                        .onSuccess { convId -> onOpenConversation(convId) }
+                                                if (!isOpeningChat) {
+                                                    isOpeningChat = true
+                                                    scope.launch {
+                                                        viewModel.openDirectChat(user)
+                                                            .onSuccess { convId ->
+                                                                isOpeningChat = false
+                                                                onOpenConversation(convId)
+                                                            }
+                                                            .onFailure { err ->
+                                                                isOpeningChat = false
+                                                                snackbarHostState.showSnackbar(
+                                                                    err.localizedMessage ?: "Failed to start chat"
+                                                                )
+                                                            }
+                                                    }
                                                 }
                                             }
                                         )
@@ -301,9 +314,21 @@ fun PeopleDiscoverScreen(
                                             user = user,
                                             onViewProfile = { onOpenUserProfile(user.uid) },
                                             onStartChat = {
-                                                scope.launch {
-                                                    viewModel.openDirectChat(user)
-                                                        .onSuccess { convId -> onOpenConversation(convId) }
+                                                if (!isOpeningChat) {
+                                                    isOpeningChat = true
+                                                    scope.launch {
+                                                        viewModel.openDirectChat(user)
+                                                            .onSuccess { convId ->
+                                                                isOpeningChat = false
+                                                                onOpenConversation(convId)
+                                                            }
+                                                            .onFailure { err ->
+                                                                isOpeningChat = false
+                                                                snackbarHostState.showSnackbar(
+                                                                    err.localizedMessage ?: "Failed to start chat"
+                                                                )
+                                                            }
+                                                    }
                                                 }
                                             }
                                         )
@@ -389,6 +414,7 @@ private fun UserDirectoryRow(
                 modifier = Modifier
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.primaryContainer)
+                    .testTag("start_chat_${user.uid}")
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.Chat,
@@ -897,6 +923,7 @@ fun UserProfileViewScreen(
     }.collectAsStateWithLifecycle(initialValue = null)
 
     var showReportDialog by remember { mutableStateOf(false) }
+    var isOpeningChat by remember { mutableStateOf(false) }
 
     LaunchedEffect(actionMessage) {
         actionMessage?.let {
@@ -979,19 +1006,41 @@ fun UserProfileViewScreen(
                 Spacer(modifier = Modifier.height(24.dp))
                 Button(
                     onClick = {
-                        scope.launch {
-                            mainViewModel.openDirectChat(user)
-                                .onSuccess { convId -> onOpenConversation(convId) }
+                        if (!isOpeningChat) {
+                            isOpeningChat = true
+                            scope.launch {
+                                mainViewModel.openDirectChat(user)
+                                    .onSuccess { convId ->
+                                        isOpeningChat = false
+                                        onOpenConversation(convId)
+                                    }
+                                    .onFailure { err ->
+                                        isOpeningChat = false
+                                        snackbarHostState.showSnackbar(
+                                            err.localizedMessage ?: "Failed to open chat"
+                                        )
+                                    }
+                            }
                         }
                     },
+                    enabled = !isOpeningChat,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)
+                        .testTag("user_profile_send_message_button")
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Send Message")
+                    if (isOpeningChat) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    } else {
+                        Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Send Message")
+                    }
                 }
                 Spacer(modifier = Modifier.height(12.dp))
                 Row(

@@ -43,11 +43,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,6 +76,7 @@ import com.example.ui.components.LoadingScreenState
 import com.example.ui.components.UserAvatar
 import com.example.ui.viewmodel.ChatFilter
 import com.example.ui.viewmodel.MainViewModel
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -87,12 +92,15 @@ fun ChatsListScreen(
     val peerProfiles by viewModel.peerProfiles.collectAsStateWithLifecycle()
     val searchQuery by viewModel.chatSearchQuery.collectAsStateWithLifecycle()
     val selectedFilter by viewModel.selectedFilter.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
 
     val onlinePeers = peerProfiles.values
         .filter { it.uid != currentUser.uid && it.online }
         .sortedBy { it.displayName }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
             FloatingActionButton(
                 onClick = onOpenDiscover,
@@ -248,13 +256,22 @@ fun ChatsListScreen(
                             horizontalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
                             items(onlinePeers, key = { it.uid }) { peer ->
-                                val dmId = listOf(currentUser.uid, peer.uid).sorted().let { "dm_${it[0]}_${it[1]}" }
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier
                                         .width(62.dp)
                                         .clip(RoundedCornerShape(14.dp))
-                                        .clickable { onOpenConversation(dmId) }
+                                        .clickable {
+                                            scope.launch {
+                                                viewModel.openDirectChat(peer)
+                                                    .onSuccess { convId -> onOpenConversation(convId) }
+                                                    .onFailure { err ->
+                                                        snackbarHostState.showSnackbar(
+                                                            err.localizedMessage ?: "Failed to open chat"
+                                                        )
+                                                    }
+                                            }
+                                        }
                                         .padding(vertical = 4.dp)
                                 ) {
                                     UserAvatar(

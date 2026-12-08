@@ -177,7 +177,7 @@ service cloud.firestore {
 
     // Conversations (1:1 Direct & Group Chats)
     match /conversations/{conversationId} {
-      allow get: if isSignedIn() && isValidId(conversationId) && request.auth.uid in existing().participantUids;
+      allow get: if isSignedIn() && isValidId(conversationId) && (resource == null || request.auth.uid in existing().participantUids);
       allow list: if isSignedIn() && request.auth.uid in existing().participantUids;
 
       allow create: if isSignedIn() &&

@@ -21,8 +21,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -337,8 +335,7 @@ fun ChatDetailScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
-                .padding(innerPadding)
-                .imePadding(),
+                .padding(innerPadding),
             contentAlignment = Alignment.TopCenter
         ) {
             Column(
@@ -543,9 +540,7 @@ fun ChatDetailScreen(
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
                     tonalElevation = 4.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     if (isRecording) {
                         Row(
@@ -679,7 +674,15 @@ fun ChatDetailScreen(
                                     onClick = {
                                         val toSend = messageText
                                         messageText = ""
-                                        viewModel.sendTextOrSaveEdit(toSend, currentUser)
+                                        viewModel.sendTextOrSaveEdit(
+                                            text = toSend,
+                                            sender = currentUser,
+                                            onSendFailed = { failed ->
+                                                if (messageText.isBlank()) {
+                                                    messageText = failed
+                                                }
+                                            }
+                                        )
                                     },
                                     modifier = Modifier
                                         .size(48.dp)

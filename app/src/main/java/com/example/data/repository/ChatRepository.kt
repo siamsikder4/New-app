@@ -149,15 +149,15 @@ class ChatRepository(
         currentUser: UserProfile,
         peerUser: UserProfile,
     ): Result<String> {
-        val uid = requireUserId()
-        if (peerUser.uid.isBlank() || peerUser.uid == uid) {
-            return Result.failure(IllegalArgumentException("Cannot message yourself."))
-        }
-        val sorted = listOf(uid, peerUser.uid).sorted()
-        val conversationId = "dm_${sorted[0]}_${sorted[1]}"
-        val docRef = db.collection("conversations").document(conversationId)
-
         return try {
+            val uid = requireUserId()
+            if (peerUser.uid.isBlank() || peerUser.uid == uid) {
+                return Result.failure(IllegalArgumentException("Cannot message yourself."))
+            }
+            val sorted = listOf(uid, peerUser.uid).sorted()
+            val conversationId = "dm_${sorted[0]}_${sorted[1]}"
+            val docRef = db.collection("conversations").document(conversationId)
+
             val snap = docRef.get().await()
             if (!snap.exists()) {
                 val payload = mapOf(
@@ -179,7 +179,7 @@ class ChatRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docRef.path)
+            handleFirestoreError(e, OperationType.CREATE, "conversations")
             Result.failure(e)
         }
     }
@@ -260,19 +260,25 @@ class ChatRepository(
         audioDurationMs: Long? = null,
         replyTo: ChatMessage? = null,
     ): Result<Unit> {
-        val uid = requireUserId()
-        val trimmedText = text.trim()
-        if (type == MessageType.TEXT && (trimmedText.isEmpty() || trimmedText.length > 4000)) {
-            return Result.failure(IllegalArgumentException("Message must be 1 to 4000 characters."))
-        }
-        val convRef = db.collection("conversations").document(conversation.id)
-        val msgRef = convRef.collection("messages").document()
-
+        var targetPath = "conversations/${conversation.id}/messages"
         return try {
+            val uid = requireUserId()
+            if (conversation.id.isBlank()) {
+                return Result.failure(IllegalArgumentException("Conversation is not ready yet."))
+            }
+            val trimmedText = text.trim()
+            if (type == MessageType.TEXT && (trimmedText.isEmpty() || trimmedText.length > 4000)) {
+                return Result.failure(IllegalArgumentException("Message must be 1 to 4000 characters."))
+            }
+            val convRef = db.collection("conversations").document(conversation.id)
+            val msgRef = convRef.collection("messages").document()
+            targetPath = msgRef.path
+
+            val safeSenderName = sender.displayName.ifBlank { sender.username.ifBlank { "User" } }.take(80)
             val payload = mutableMapOf<String, Any?>(
                 "participantUids" to conversation.participantUids,
                 "senderId" to uid,
-                "senderName" to sender.displayName.ifBlank { sender.username.ifBlank { "User" } },
+                "senderName" to safeSenderName,
                 "senderPhotoUrl" to sender.photoUrl?.takeIf { it.isNotBlank() },
                 "type" to type.name,
                 "text" to trimmedText,
@@ -327,7 +333,7 @@ class ChatRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, msgRef.path)
+            handleFirestoreError(e, OperationType.CREATE, targetPath)
             Result.failure(e)
         }
     }

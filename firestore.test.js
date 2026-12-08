@@ -263,3 +263,105 @@ test("Reports enforce reporter ownership and immutability", async () => {
   );
   await assertFails(bobDb.collection("reports").doc("rep_1").get());
 });
+
+test("1:1 Direct Message getOrCreate, sendMessage, and markRead match ChatRepository", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const dmId = `dm_${ALICE_UID}_${BOB_UID}`;
+  const t1 = pastDate(10000);
+  const t2 = pastDate(5000);
+
+  // 1. Check non-existent DM doc before creating (ChatRepository.getOrCreateDirectConversation)
+  const preSnap = await assertSucceeds(aliceDb.collection("conversations").doc(dmId).get());
+  if (preSnap.exists) {
+    throw new Error("Expected DM doc not to exist yet");
+  }
+
+  // 2. Create 1:1 DM conversation (exact payload from ChatRepository.getOrCreateDirectConversation)
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc(dmId).set({
+      type: "DIRECT",
+      title: "",
+      createdBy: ALICE_UID,
+      participantUids: [ALICE_UID, BOB_UID],
+      adminUids: [ALICE_UID],
+      lastMessageText: "",
+      lastMessageType: "TEXT",
+      lastMessageSenderId: "",
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+      createdAt: t1,
+      updatedAt: t1,
+    })
+  );
+
+  // 3. Alice sends a TEXT message (exact payload from ChatRepository.sendMessage)
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc(dmId).collection("messages").doc("msg_dm_1").set({
+      participantUids: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      type: "TEXT",
+      text: "Hello Bob!",
+      readBy: [ALICE_UID],
+      edited: false,
+      deleted: false,
+      createdAt: t2,
+      updatedAt: t2,
+    })
+  );
+
+  // 4. Alice updates conversation lastMessage & unreadCounts (exact payload from ChatRepository.sendMessage)
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc(dmId).update({
+      lastMessageText: "Hello Bob!",
+      lastMessageType: "TEXT",
+      lastMessageSenderId: ALICE_UID,
+      lastMessageAt: t2,
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 1 },
+      updatedAt: t2,
+    })
+  );
+
+  // 5. Bob reads messages and replies
+  await assertSucceeds(
+    bobDb.collection("conversations").doc(dmId).collection("messages")
+      .where("participantUids", "array-contains", BOB_UID)
+      .get()
+  );
+  const t3 = pastDate(2000);
+  await assertSucceeds(
+    bobDb.collection("conversations").doc(dmId).collection("messages").doc("msg_dm_2").set({
+      participantUids: [ALICE_UID, BOB_UID],
+      senderId: BOB_UID,
+      senderName: "Bob",
+      type: "TEXT",
+      text: "Hi Alice!",
+      readBy: [BOB_UID],
+      edited: false,
+      deleted: false,
+      createdAt: t3,
+      updatedAt: t3,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("conversations").doc(dmId).update({
+      lastMessageText: "Hi Alice!",
+      lastMessageType: "TEXT",
+      lastMessageSenderId: BOB_UID,
+      lastMessageAt: t3,
+      unreadCounts: { [ALICE_UID]: 1, [BOB_UID]: 0 },
+      updatedAt: t3,
+    })
+  );
+
+  // 6. Non-participant Charlie cannot read the existing 1:1 DM conversation or messages
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  await assertFails(charlieDb.collection("conversations").doc(dmId).get());
+  await assertFails(
+    charlieDb.collection("conversations").doc(dmId).collection("messages").doc("msg_dm_1").get()
+  );
+  await assertFails(
+    charlieDb.collection("conversations").doc(dmId).collection("messages").get()
+  );
+});
+
