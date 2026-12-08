@@ -52,12 +52,34 @@ jobs:
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
           if [ ! -f app/google-services.json ]; then
-            if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-              echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
-            elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-              printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
-              echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
+            if [ -n "$GOOGLE_SERVICES_JSON" ] || [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+              python3 -c 'import textwrap; exec(textwrap.dedent("""
+              import base64, json, os, re
+
+              raw = os.environ.get("GOOGLE_SERVICES_JSON", "").strip()
+              if not raw and os.environ.get("GOOGLE_SERVICES_JSON_BASE64", "").strip():
+                  raw = base64.b64decode(os.environ["GOOGLE_SERVICES_JSON_BASE64"].strip()).decode("utf-8").strip()
+
+              raw = re.sub(r"^```(?:json)?\\s*", "", raw)
+              raw = re.sub(r"\\s*```$", "", raw).strip()
+
+              try:
+                  data = json.loads(raw)
+              except Exception as exc:
+                  raise SystemExit(f"GOOGLE_SERVICES_JSON secret is not valid JSON: {exc}")
+
+              pkgs = [
+                  c.get("client_info", {}).get("android_client_info", {}).get("package_name")
+                  for c in data.get("client", [])
+              ]
+              if "com.aistudio.siamchat.qkrmzv" not in pkgs:
+                  raise SystemExit(f"google-services.json missing com.aistudio.siamchat.qkrmzv (found: {pkgs})")
+
+              with open("app/google-services.json", "w", encoding="utf-8") as f:
+                  json.dump(data, f, indent=2)
+
+              print("Prepared valid app/google-services.json for packages:", pkgs)
+              """))'
             else
               echo "::warning::app/google-services.json is missing. Add app/google-services.json or set the GOOGLE_SERVICES_JSON GitHub secret so Firebase works at runtime."
             fi
@@ -88,6 +110,10 @@ jobs:
             ./gradlew :app:assembleDebug --no-daemon --stacktrace
           else
             gradle :app:assembleDebug --no-daemon --stacktrace
+          fi
+          if [ -f app/google-services.json ] && [ ! -f app/build/generated/res/processDebugGoogleServices/values/values.xml ]; then
+            echo "::error::app/google-services.json was present, but processDebugGoogleServices did not generate values.xml!"
+            exit 1
           fi
 
       - name: Upload Debug APK Artifact
