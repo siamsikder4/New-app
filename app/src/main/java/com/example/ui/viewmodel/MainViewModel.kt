@@ -7,17 +7,23 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.firebase.unwrapFirestoreError
+import com.example.data.model.CallType
 import com.example.data.model.Conversation
 import com.example.data.model.ConversationType
+import com.example.data.model.MessageType
 import com.example.data.model.PrivateUserSettings
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
+import com.example.data.model.UserStory
+import com.example.data.model.VoiceCallSession
 import com.example.data.preferences.AppPreferences
 import com.example.data.preferences.ThemePreferencesRepository
 import com.example.data.repository.AuthRepository
+import com.example.data.repository.CallRepository
 import com.example.data.repository.ChatRepository
 import com.example.data.repository.MediaCategory
 import com.example.data.repository.StorageRepository
+import com.example.data.repository.StoryRepository
 import com.example.data.repository.UploadState
 import com.example.notifications.MessageNotificationTracker
 import com.google.firebase.messaging.FirebaseMessaging
@@ -28,11 +34,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class ChatFilter {
     ALL, UNREAD, GROUPS
@@ -45,6 +54,8 @@ class MainViewModel(
     val currentUserId: String,
     private val appContext: Context? = null,
     private val preferencesRepository: ThemePreferencesRepository? = null,
+    private val storyRepository: StoryRepository? = null,
+    private val callRepository: CallRepository? = null,
 ) : ViewModel() {
 
     val currentUserProfile: StateFlow<UiState<UserProfile?>> =
@@ -110,6 +121,33 @@ class MainViewModel(
 
     private val _actionMessage = MutableStateFlow<String?>(null)
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
+
+    private val _isPublishingStory = MutableStateFlow(false)
+    val isPublishingStory: StateFlow<Boolean> = _isPublishingStory.asStateFlow()
+
+    val activeStories: StateFlow<List<UserStory>> =
+        (storyRepository?.observeActiveStories() ?: flowOf(emptyList()))
+            .catch { error ->
+                unwrapFirestoreError(error)
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = emptyList()
+            )
+
+    val incomingCalls: StateFlow<List<VoiceCallSession>> =
+        (callRepository?.observeIncomingCalls(currentUserId) ?: flowOf(emptyList()))
+            .catch { error ->
+                unwrapFirestoreError(error)
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = emptyList()
+            )
 
     private val _appPreferences = MutableStateFlow(AppPreferences())
 
@@ -177,6 +215,19 @@ class MainViewModel(
                         chatRepository.getUsersByIds(allParticipantUids).onSuccess { map ->
                             _peerProfiles.value = _peerProfiles.value + map
                         }
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            activeStories.collect { stories ->
+                val storyUids = stories
+                    .flatMap { listOf(it.authorUid) + it.viewerUids }
+                    .filter { it.isNotBlank() && it != currentUserId && !_peerProfiles.value.containsKey(it) }
+                    .distinct()
+                if (storyUids.isNotEmpty()) {
+                    chatRepository.getUsersByIds(storyUids).onSuccess { map ->
+                        _peerProfiles.value = _peerProfiles.value + map
                     }
                 }
             }
@@ -442,6 +493,192 @@ class MainViewModel(
             authRepository.submitReport(reportedUid, null, null, reason, details)
                 .onSuccess { _actionMessage.value = "Report submitted." }
                 .onFailure { _actionMessage.value = it.localizedMessage ?: "Failed to submit report." }
+        }
+    }
+
+    fun publishImageStory(context: Context, uri: Uri, caption: String, onComplete: () -> Unit) {
+        val current = (currentUserProfile.value as? UiState.Success)?.data ?: return
+        val repo = storyRepository ?: return
+        if (_isPublishingStory.value) return
+        viewModelScope.launch {
+            _isPublishingStory.value = true
+            storageRepository.uploadFile(
+                context = context,
+                uri = uri,
+                storagePath = "stories/$currentUserId",
+                category = MediaCategory.IMAGE,
+                fallbackMime = "image/jpeg",
+                highQualityImages = _appPreferences.value.highQualityMedia
+            ).collect { state ->
+                when (state) {
+                    is UploadState.Success -> {
+                        repo.publishImageStory(current, state.downloadUrl, caption)
+                            .onSuccess {
+                                _actionMessage.value = "Story shared!"
+                                onComplete()
+                            }
+                            .onFailure {
+                                _actionMessage.value = it.localizedMessage ?: "Failed to publish story."
+                            }
+                        _isPublishingStory.value = false
+                    }
+                    is UploadState.Error -> {
+                        _actionMessage.value = state.message
+                        _isPublishingStory.value = false
+                    }
+                    is UploadState.Progress -> Unit
+                }
+            }
+        }
+    }
+
+    fun publishTextStory(text: String, gradientIndex: Int, onComplete: () -> Unit) {
+        val current = (currentUserProfile.value as? UiState.Success)?.data ?: return
+        val repo = storyRepository ?: return
+        if (_isPublishingStory.value) return
+        viewModelScope.launch {
+            _isPublishingStory.value = true
+            repo.publishTextStory(current, text, gradientIndex)
+                .onSuccess {
+                    _actionMessage.value = "Story shared!"
+                    onComplete()
+                }
+                .onFailure {
+                    _actionMessage.value = it.localizedMessage ?: "Failed to publish story."
+                }
+            _isPublishingStory.value = false
+        }
+    }
+
+    fun markStoryViewed(story: UserStory) {
+        val repo = storyRepository ?: return
+        viewModelScope.launch {
+            repo.markStoryViewed(story)
+        }
+    }
+
+    fun deleteStory(storyId: String) {
+        val repo = storyRepository ?: return
+        viewModelScope.launch {
+            repo.deleteStory(storyId)
+                .onSuccess { _actionMessage.value = "Story removed." }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Failed to delete story." }
+        }
+    }
+
+    fun replyToStory(story: UserStory, replyText: String, onDone: (conversationId: String?) -> Unit) {
+        val current = (currentUserProfile.value as? UiState.Success)?.data ?: return
+        val clean = replyText.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            val peer = _peerProfiles.value[story.authorUid]
+                ?: chatRepository.getUsersByIds(listOf(story.authorUid)).getOrNull()?.get(story.authorUid)
+                ?: UserProfile(
+                    uid = story.authorUid,
+                    username = story.authorUsername,
+                    usernameLower = story.authorUsername.lowercase(),
+                    displayName = story.authorName,
+                    photoUrl = story.authorPhotoUrl
+                )
+            val convId = chatRepository.getOrCreateDirectConversation(current, peer).getOrElse { err ->
+                _actionMessage.value = err.localizedMessage ?: "Unable to reply to story."
+                onDone(null)
+                return@launch
+            }
+            val conv = withTimeoutOrNull(4000L) {
+                chatRepository.observeConversation(convId).first { it != null }
+            }
+            if (conv != null) {
+                val contextHint = if (story.caption.isNotBlank()) " (${story.caption.take(40)})" else ""
+                chatRepository.sendMessage(
+                    conversation = conv,
+                    sender = current,
+                    type = MessageType.TEXT,
+                    text = "Replied to your story$contextHint: $clean"
+                ).onSuccess {
+                    _actionMessage.value = "Reply sent to ${peer.displayName}"
+                    onDone(convId)
+                }.onFailure { err ->
+                    _actionMessage.value = err.localizedMessage ?: "Reply failed."
+                    onDone(null)
+                }
+            } else {
+                onDone(null)
+            }
+        }
+    }
+
+    fun startCallWithPeer(
+        conversationId: String,
+        peer: UserProfile,
+        callType: CallType,
+        onCallStarted: (callId: String) -> Unit,
+    ) {
+        val current = (currentUserProfile.value as? UiState.Success)?.data ?: return
+        val repo = callRepository ?: return
+        viewModelScope.launch {
+            repo.startCall(
+                conversationId = conversationId,
+                caller = current,
+                callee = peer,
+                callType = callType
+            ).onSuccess { callId ->
+                onCallStarted(callId)
+            }.onFailure { err ->
+                _actionMessage.value = err.localizedMessage ?: "Failed to place call."
+            }
+        }
+    }
+
+    fun startCallFromProfile(
+        peer: UserProfile,
+        callType: CallType,
+        onCallStarted: (callId: String) -> Unit,
+    ) {
+        viewModelScope.launch {
+            openDirectChat(peer)
+                .onSuccess { convId ->
+                    startCallWithPeer(convId, peer, callType, onCallStarted)
+                }
+                .onFailure { err ->
+                    _actionMessage.value = err.localizedMessage ?: "Unable to connect call."
+                }
+        }
+    }
+
+    fun acceptIncomingCall(callId: String, onAccepted: () -> Unit) {
+        val repo = callRepository ?: return
+        viewModelScope.launch {
+            repo.answerCall(callId)
+                .onSuccess { onAccepted() }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Failed to answer call." }
+        }
+    }
+
+    fun declineIncomingCall(callId: String) {
+        val repo = callRepository ?: return
+        viewModelScope.launch {
+            repo.declineCall(callId)
+        }
+    }
+
+    fun logCallSummary(conversationId: String, summary: String) {
+        val current = (currentUserProfile.value as? UiState.Success)?.data ?: return
+        if (conversationId.isBlank() || summary.isBlank()) return
+        viewModelScope.launch {
+            val conv = (rawConversations.value as? UiState.Success)?.data
+                ?.firstOrNull { it.id == conversationId }
+                ?: withTimeoutOrNull(3000L) {
+                    chatRepository.observeConversation(conversationId).first { it != null }
+                }
+            if (conv != null) {
+                chatRepository.sendMessage(
+                    conversation = conv,
+                    sender = current,
+                    type = MessageType.SYSTEM,
+                    text = summary
+                )
+            }
         }
     }
 

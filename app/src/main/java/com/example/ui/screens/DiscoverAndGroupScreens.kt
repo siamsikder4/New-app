@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -912,6 +913,7 @@ fun UserProfileViewScreen(
     mainViewModel: MainViewModel,
     onBack: () -> Unit,
     onOpenConversation: (String) -> Unit,
+    onStartVoiceCall: (UserProfile) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val privateSettings by mainViewModel.privateSettings.collectAsStateWithLifecycle()
@@ -1004,42 +1006,64 @@ fun UserProfileViewScreen(
                     }
                 }
                 Spacer(modifier = Modifier.height(24.dp))
-                Button(
-                    onClick = {
-                        if (!isOpeningChat) {
-                            isOpeningChat = true
-                            scope.launch {
-                                mainViewModel.openDirectChat(user)
-                                    .onSuccess { convId ->
-                                        isOpeningChat = false
-                                        onOpenConversation(convId)
-                                    }
-                                    .onFailure { err ->
-                                        isOpeningChat = false
-                                        snackbarHostState.showSnackbar(
-                                            err.localizedMessage ?: "Failed to open chat"
-                                        )
-                                    }
-                            }
-                        }
-                    },
-                    enabled = !isOpeningChat,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("user_profile_send_message_button")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (isOpeningChat) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                    } else {
-                        Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = null)
+                    Button(
+                        onClick = {
+                            if (!isOpeningChat) {
+                                isOpeningChat = true
+                                scope.launch {
+                                    mainViewModel.openDirectChat(user)
+                                        .onSuccess { convId ->
+                                            isOpeningChat = false
+                                            onOpenConversation(convId)
+                                        }
+                                        .onFailure { err ->
+                                            isOpeningChat = false
+                                            snackbarHostState.showSnackbar(
+                                                err.localizedMessage ?: "Failed to open chat"
+                                            )
+                                        }
+                                }
+                            }
+                        },
+                        enabled = !isOpeningChat,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .testTag("user_profile_send_message_button")
+                    ) {
+                        if (isOpeningChat) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        } else {
+                            Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Message")
+                        }
+                    }
+
+                    Button(
+                        onClick = { onStartVoiceCall(user) },
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.secondary,
+                            contentColor = MaterialTheme.colorScheme.onSecondary
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .testTag("user_profile_voice_call_button")
+                    ) {
+                        Icon(Icons.Rounded.Call, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Send Message")
+                        Text("Voice Call")
                     }
                 }
                 Spacer(modifier = Modifier.height(12.dp))

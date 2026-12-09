@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -78,12 +79,16 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import com.example.data.model.CallType
 import com.example.data.model.UiState
 import com.example.data.preferences.AppPreferences
 import com.example.data.preferences.ThemePreferencesRepository
 import com.example.data.repository.AuthRepository
+import com.example.data.repository.CallRepository
 import com.example.data.repository.ChatRepository
 import com.example.data.repository.StorageRepository
+import com.example.data.repository.StoryRepository
+import com.example.media.VoiceCallEngine
 import com.example.notifications.MessageNotificationTracker
 import com.example.notifications.MessageSyncService
 import com.example.notifications.SiamChatMessagingService
@@ -96,11 +101,13 @@ import com.example.ui.navigation.GroupInfoRoute
 import com.example.ui.navigation.PeopleDiscoverRoute
 import com.example.ui.navigation.ProfileSettingsRoute
 import com.example.ui.navigation.UserProfileViewRoute
+import com.example.ui.screens.ActiveCallScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ChatDetailScreen
 import com.example.ui.screens.ChatsListScreen
 import com.example.ui.screens.CreateGroupScreen
 import com.example.ui.screens.GroupInfoScreen
+import com.example.ui.screens.IncomingCallBannerOverlay
 import com.example.ui.screens.PeopleDiscoverScreen
 import com.example.ui.screens.ProfileSetupScreen
 import com.example.ui.screens.SettingsScreen
@@ -271,6 +278,8 @@ private fun AuthenticatedSiamChatApp(
     val scope = rememberCoroutineScope()
     val credentialManager = remember { CredentialManager.create(context) }
 
+    val callRepository = remember(currentUserId) { CallRepository(context) }
+
     val mainViewModel: MainViewModel = viewModel(
         key = currentUserId,
         factory = viewModelFactory {
@@ -284,7 +293,9 @@ private fun AuthenticatedSiamChatApp(
                     storageRepository = StorageRepository(),
                     currentUserId = currentUserId,
                     appContext = app.applicationContext,
-                    preferencesRepository = ThemePreferencesRepository(app.applicationContext)
+                    preferencesRepository = ThemePreferencesRepository(app.applicationContext),
+                    storyRepository = StoryRepository(db),
+                    callRepository = CallRepository(db),
                 )
             }
         }
@@ -352,6 +363,8 @@ private fun AuthenticatedSiamChatApp(
     }
 
     val profileState by mainViewModel.currentUserProfile.collectAsStateWithLifecycle()
+    val incomingCalls by mainViewModel.incomingCalls.collectAsStateWithLifecycle()
+    var activeCallId by remember { mutableStateOf<String?>(null) }
     var showEditProfile by remember { mutableStateOf(false) }
 
     when (val state = profileState) {
@@ -586,7 +599,16 @@ private fun AuthenticatedSiamChatApp(
                                         appPreferences = appPrefs,
                                         onBack = { navController.popBackStack() },
                                         onOpenGroupInfo = { cid -> navController.navigate(GroupInfoRoute(cid)) },
-                                        onOpenUserProfile = { uid -> navController.navigate(UserProfileViewRoute(uid)) }
+                                        onOpenUserProfile = { uid -> navController.navigate(UserProfileViewRoute(uid)) },
+                                        onStartCall = { peer, callType ->
+                                            mainViewModel.startCallWithPeer(
+                                                conversationId = route.conversationId,
+                                                peer = peer,
+                                                callType = callType
+                                            ) { newCallId ->
+                                                activeCallId = newCallId
+                                            }
+                                        }
                                     )
                                 }
 
@@ -641,11 +663,65 @@ private fun AuthenticatedSiamChatApp(
                                         onBack = { navController.popBackStack() },
                                         onOpenConversation = { cid ->
                                             navController.navigate(ChatDetailRoute(cid))
+                                        },
+                                        onStartVoiceCall = { peer ->
+                                            mainViewModel.startCallFromProfile(peer, CallType.VOICE) { newCallId ->
+                                                activeCallId = newCallId
+                                            }
                                         }
                                     )
                                 }
                             }
                         }
+                    }
+
+                    // Incoming Call Ringing Banner Overlay
+                    val ringingIncoming = if (activeCallId == null) incomingCalls.firstOrNull() else null
+                    val ringEngine = remember(context) { VoiceCallEngine(context.applicationContext, callRepository) }
+                    DisposableEffect(ringingIncoming?.id) {
+                        if (ringingIncoming != null) {
+                            ringEngine.startIncomingRingtone()
+                        } else {
+                            ringEngine.stopAll()
+                        }
+                        onDispose {
+                            ringEngine.stopAll()
+                        }
+                    }
+
+                    Box(modifier = Modifier.align(Alignment.TopCenter)) {
+                        IncomingCallBannerOverlay(
+                            incomingCall = ringingIncoming,
+                            onAccept = { call ->
+                                ringEngine.stopAll()
+                                mainViewModel.acceptIncomingCall(call.id) {
+                                    activeCallId = call.id
+                                }
+                            },
+                            onDecline = { call ->
+                                ringEngine.stopAll()
+                                mainViewModel.declineIncomingCall(call.id)
+                            }
+                        )
+                    }
+
+                    // Full-Screen Dynamic Voice / Video Call Overlay
+                    val currentCallId = activeCallId
+                    if (currentCallId != null) {
+                        BackHandler {
+                            scope.launch { callRepository.endCall(currentCallId) }
+                        }
+                        ActiveCallScreen(
+                            callId = currentCallId,
+                            currentUserId = currentUserId,
+                            callRepository = callRepository,
+                            onCallClosed = { summary, conversationId ->
+                                activeCallId = null
+                                if (!summary.isNullOrBlank() && !conversationId.isNullOrBlank()) {
+                                    mainViewModel.logCallSummary(conversationId, summary)
+                                }
+                            }
+                        )
                     }
                 }
             }

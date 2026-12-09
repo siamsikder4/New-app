@@ -128,6 +128,50 @@ service cloud.firestore {
              (!('messageId' in data) || (data.messageId is string && data.messageId.size() <= 128));
     }
 
+    function isValidStory(data) {
+      return data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+             data.authorUsername is string && data.authorUsername.size() >= 1 && data.authorUsername.size() <= 24 &&
+             data.mediaType in ['IMAGE', 'TEXT'] &&
+             data.caption is string && data.caption.size() <= 300 &&
+             data.gradientIndex is int && data.gradientIndex >= 0 && data.gradientIndex <= 10 &&
+             data.viewerUids is list && data.viewerUids.size() <= 500 &&
+             (data.viewerUids.size() == 0 || data.viewerUids[0] is string) &&
+             isValidTimestamp(data.createdAt) &&
+             data.expiresAt is timestamp &&
+             (!('authorPhotoUrl' in data) || (data.authorPhotoUrl is string && data.authorPhotoUrl.size() <= 200000)) &&
+             (!('mediaUrl' in data) || (data.mediaUrl is string && data.mediaUrl.size() <= 700000));
+    }
+
+    function isValidCall(data) {
+      return data.conversationId is string && data.conversationId.size() >= 1 && data.conversationId.size() <= 128 &&
+             data.callerId is string && data.callerId.size() >= 1 && data.callerId.size() <= 128 &&
+             data.callerName is string && data.callerName.size() >= 1 && data.callerName.size() <= 80 &&
+             data.calleeId is string && data.calleeId.size() >= 1 && data.calleeId.size() <= 128 &&
+             data.calleeName is string && data.calleeName.size() >= 1 && data.calleeName.size() <= 80 &&
+             data.participantUids is list && data.participantUids.size() == 2 &&
+             data.participantUids[0] is string && data.participantUids[1] is string &&
+             data.callType in ['VOICE', 'VIDEO'] &&
+             data.status in ['RINGING', 'ACTIVE', 'ENDED', 'DECLINED', 'MISSED'] &&
+             data.callerMuted is bool &&
+             data.calleeMuted is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt) &&
+             (!('callerPhotoUrl' in data) || (data.callerPhotoUrl is string && data.callerPhotoUrl.size() <= 200000)) &&
+             (!('calleePhotoUrl' in data) || (data.calleePhotoUrl is string && data.calleePhotoUrl.size() <= 200000)) &&
+             (!('startedAt' in data) || isValidTimestamp(data.startedAt)) &&
+             (!('endedAt' in data) || isValidTimestamp(data.endedAt));
+    }
+
+    function isValidCallFrame(data) {
+      return data.participantUids is list && data.participantUids.size() == 2 &&
+             data.participantUids[0] is string && data.participantUids[1] is string &&
+             data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
+             data.seq is int && data.seq >= 0 &&
+             data.data is string && data.data.size() >= 1 && data.data.size() <= 60000 &&
+             isValidTimestamp(data.createdAt);
+    }
+
     // --- COLLECTIONS ---
 
     // Public directory profile (no PII: email/tokens/blockedUids live in private subcollection)
@@ -321,6 +365,83 @@ service cloud.firestore {
                        incoming().reporterId == request.auth.uid;
 
       allow update, delete: if false;
+    }
+
+    // 24-hour user stories
+    match /stories/{storyId} {
+      allow get: if isSignedIn() && isValidId(storyId);
+      allow list: if isSignedIn() && request.query.limit <= 60;
+
+      allow create: if isSignedIn() &&
+                       isValidId(storyId) &&
+                       incoming().keys().hasAll(['authorUid', 'authorName', 'authorUsername', 'mediaType', 'caption', 'gradientIndex', 'viewerUids', 'createdAt', 'expiresAt']) &&
+                       incoming().keys().hasOnly(['authorUid', 'authorName', 'authorUsername', 'authorPhotoUrl', 'mediaType', 'mediaUrl', 'caption', 'gradientIndex', 'viewerUids', 'createdAt', 'expiresAt']) &&
+                       isValidStory(incoming()) &&
+                       incoming().authorUid == request.auth.uid &&
+                       incoming().viewerUids.size() == 0;
+
+      allow update: if isSignedIn() &&
+                       isValidId(storyId) &&
+                       isValidStory(incoming()) &&
+                       incoming().authorUid == existing().authorUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (request.auth.uid == existing().authorUid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'viewerUids'])) ||
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['viewerUids']) &&
+                          request.auth.uid in incoming().viewerUids &&
+                          incoming().viewerUids.hasAll(existing().viewerUids))
+                       );
+
+      allow delete: if isSignedIn() && isValidId(storyId) && existing().authorUid == request.auth.uid;
+    }
+
+    // Real-time Voice & Video calls + live audio frames
+    match /calls/{callId} {
+      allow get: if isSignedIn() && isValidId(callId) && (resource == null || request.auth.uid in existing().participantUids);
+      allow list: if isSignedIn() && request.auth.uid in existing().participantUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(callId) &&
+                       incoming().keys().hasAll(['conversationId', 'callerId', 'callerName', 'calleeId', 'calleeName', 'participantUids', 'callType', 'status', 'callerMuted', 'calleeMuted', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['conversationId', 'callerId', 'callerName', 'callerPhotoUrl', 'calleeId', 'calleeName', 'calleePhotoUrl', 'participantUids', 'callType', 'status', 'callerMuted', 'calleeMuted', 'startedAt', 'endedAt', 'createdAt', 'updatedAt']) &&
+                       isValidCall(incoming()) &&
+                       incoming().callerId == request.auth.uid &&
+                       request.auth.uid in incoming().participantUids &&
+                       incoming().calleeId in incoming().participantUids;
+
+      allow update: if isSignedIn() &&
+                       isValidId(callId) &&
+                       isValidCall(incoming()) &&
+                       request.auth.uid in existing().participantUids &&
+                       incoming().conversationId == existing().conversationId &&
+                       incoming().callerId == existing().callerId &&
+                       incoming().calleeId == existing().calleeId &&
+                       incoming().participantUids == existing().participantUids &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'callerMuted', 'calleeMuted', 'startedAt', 'endedAt', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(callId) && request.auth.uid in existing().participantUids;
+
+      match /frames/{frameId} {
+        allow get: if isSignedIn() && isValidId(callId) && isValidId(frameId) && request.auth.uid in existing().participantUids;
+        allow list: if isSignedIn() && request.auth.uid in existing().participantUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(callId) &&
+                         isValidId(frameId) &&
+                         incoming().keys().hasAll(['participantUids', 'senderId', 'seq', 'data', 'createdAt']) &&
+                         incoming().keys().hasOnly(['participantUids', 'senderId', 'seq', 'data', 'createdAt']) &&
+                         isValidCallFrame(incoming()) &&
+                         incoming().senderId == request.auth.uid &&
+                         request.auth.uid in incoming().participantUids &&
+                         exists(/databases/$(database)/documents/calls/$(callId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/calls/$(callId)).data.participantUids &&
+                         incoming().participantUids == get(/databases/$(database)/documents/calls/$(callId)).data.participantUids;
+
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(callId) && isValidId(frameId) && request.auth.uid in existing().participantUids;
+      }
     }
   }
 }

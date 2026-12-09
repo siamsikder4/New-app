@@ -136,3 +136,116 @@ data class UserReport(
     val details: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
 )
+
+enum class StoryMediaType {
+    IMAGE,
+    TEXT;
+
+    companion object {
+        fun fromRaw(raw: String?): StoryMediaType =
+            entries.firstOrNull { it.name == raw } ?: IMAGE
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class UserStory(
+    @DocumentId val id: String = "",
+    val authorUid: String = "",
+    val authorName: String = "",
+    val authorUsername: String = "",
+    val authorPhotoUrl: String? = null,
+    val mediaType: String = StoryMediaType.IMAGE.name,
+    val mediaUrl: String? = null,
+    val caption: String = "",
+    val gradientIndex: Int = 0,
+    val viewerUids: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    val expiresAt: Timestamp? = null,
+) {
+    val storyType: StoryMediaType
+        get() = StoryMediaType.fromRaw(mediaType)
+
+    fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val exp = expiresAt?.toDate()?.time ?: return false
+        return exp <= nowMs
+    }
+
+    fun hasViewed(uid: String): Boolean =
+        authorUid == uid || viewerUids.contains(uid)
+}
+
+enum class CallType {
+    VOICE,
+    VIDEO;
+
+    companion object {
+        fun fromRaw(raw: String?): CallType =
+            entries.firstOrNull { it.name == raw } ?: VOICE
+    }
+}
+
+enum class CallStatus {
+    RINGING,
+    ACTIVE,
+    ENDED,
+    DECLINED,
+    MISSED;
+
+    companion object {
+        fun fromRaw(raw: String?): CallStatus =
+            entries.firstOrNull { it.name == raw } ?: ENDED
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class VoiceCallSession(
+    @DocumentId val id: String = "",
+    val conversationId: String = "",
+    val callerId: String = "",
+    val callerName: String = "",
+    val callerPhotoUrl: String? = null,
+    val calleeId: String = "",
+    val calleeName: String = "",
+    val calleePhotoUrl: String? = null,
+    val participantUids: List<String> = emptyList(),
+    val callType: String = CallType.VOICE.name,
+    val status: String = CallStatus.RINGING.name,
+    val callerMuted: Boolean = false,
+    val calleeMuted: Boolean = false,
+    @ServerTimestamp val startedAt: Timestamp? = null,
+    @ServerTimestamp val endedAt: Timestamp? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+    val type: CallType
+        get() = CallType.fromRaw(callType)
+
+    val callStatus: CallStatus
+        get() = CallStatus.fromRaw(status)
+
+    fun isMutedFor(uid: String): Boolean =
+        if (uid == callerId) callerMuted else calleeMuted
+
+    fun peerUid(currentUid: String): String =
+        if (currentUid == callerId) calleeId else callerId
+
+    fun peerName(currentUid: String): String =
+        if (currentUid == callerId) calleeName else callerName
+
+    fun peerPhotoUrl(currentUid: String): String? =
+        if (currentUid == callerId) calleePhotoUrl else callerPhotoUrl
+}
+
+@Keep
+@IgnoreExtraProperties
+data class CallAudioFrame(
+    @DocumentId val id: String = "",
+    val participantUids: List<String> = emptyList(),
+    val senderId: String = "",
+    val seq: Int = 0,
+    val data: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+)
+

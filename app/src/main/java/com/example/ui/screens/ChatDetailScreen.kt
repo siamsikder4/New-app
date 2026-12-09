@@ -35,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Image
@@ -62,6 +63,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -73,6 +75,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -83,6 +89,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.CallType
 import com.example.data.model.ChatMessage
 import com.example.data.model.ConversationType
 import com.example.data.model.MessageType
@@ -101,6 +108,7 @@ import com.example.ui.components.FullScreenImageDialog
 import com.example.ui.components.LoadingScreenState
 import com.example.ui.components.ReportUserDialog
 import com.example.ui.components.UserAvatar
+import com.example.ui.components.VaporizeContainer
 import com.example.ui.components.VideoPlayerDialog
 import com.example.ui.viewmodel.ChatDetailViewModel
 import kotlinx.coroutines.delay
@@ -114,6 +122,7 @@ fun ChatDetailScreen(
     onBack: () -> Unit,
     onOpenGroupInfo: (String) -> Unit,
     onOpenUserProfile: (String) -> Unit,
+    onStartCall: (UserProfile, CallType) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val conversationState by viewModel.conversation.collectAsStateWithLifecycle()
@@ -139,6 +148,7 @@ fun ChatDetailScreen(
     val voiceRecorder = remember(context) { VoiceNoteRecorder(context) }
     val voicePlayer = remember { VoiceNotePlayer() }
     var isRecording by remember { mutableStateOf(false) }
+    var isDiscardingRecording by remember { mutableStateOf(false) }
     var recordingMs by remember { mutableLongStateOf(0L) }
     var playingMessageId by remember { mutableStateOf<String?>(null) }
 
@@ -286,6 +296,32 @@ fun ChatDetailScreen(
                     }
                 },
                 actions = {
+                    if (!isGroup && peerProfile != null) {
+                        IconButton(
+                            onClick = { onStartCall(peerProfile, CallType.VOICE) },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("voice_call_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Call,
+                                contentDescription = "Start voice call",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        IconButton(
+                            onClick = { onStartCall(peerProfile, CallType.VIDEO) },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("video_call_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Videocam,
+                                contentDescription = "Start video call",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = {
                             showSearchBar = !showSearchBar
@@ -379,7 +415,32 @@ fun ChatDetailScreen(
                 }
 
                 // Messages List
-                Box(modifier = Modifier.weight(1f)) {
+                val chatGlowPrimary = MaterialTheme.colorScheme.primary
+                val chatGlowSecondary = MaterialTheme.colorScheme.secondary
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .drawBehind {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(chatGlowPrimary.copy(alpha = 0.06f), Color.Transparent),
+                                    center = Offset(size.width * 0.88f, size.height * 0.16f),
+                                    radius = size.width * 0.65f
+                                ),
+                                radius = size.width * 0.65f,
+                                center = Offset(size.width * 0.88f, size.height * 0.16f)
+                            )
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(chatGlowSecondary.copy(alpha = 0.05f), Color.Transparent),
+                                    center = Offset(size.width * 0.12f, size.height * 0.78f),
+                                    radius = size.width * 0.65f
+                                ),
+                                radius = size.width * 0.65f,
+                                center = Offset(size.width * 0.12f, size.height * 0.78f)
+                            )
+                        }
+                ) {
                     when (val state = messagesState) {
                         is UiState.Loading -> LoadingScreenState("Loading messages...")
                         is UiState.Error -> ErrorScreenState(state.message)
@@ -558,59 +619,77 @@ fun ChatDetailScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     if (isRecording) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            TextButton(onClick = {
+                        val errorColor = MaterialTheme.colorScheme.error
+                        val primaryColor = MaterialTheme.colorScheme.primary
+                        val surfaceVariantColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        VaporizeContainer(
+                            isVaporizing = isDiscardingRecording,
+                            particleColors = listOf(errorColor, primaryColor, surfaceVariantColor),
+                            durationMs = 640,
+                            onVaporizeComplete = {
                                 voiceRecorder.cancelRecording()
                                 isRecording = false
-                            }) {
-                                Text("Cancel", color = MaterialTheme.colorScheme.error)
+                                isDiscardingRecording = false
                             }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(10.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.error)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "Recording ${ChatDateFormatter.formatDuration(recordingMs)}",
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                            }
-                            IconButton(
-                                onClick = {
-                                    voiceRecorder.stopAndFinalize().onSuccess { recorded ->
-                                        isRecording = false
-                                        viewModel.sendMediaMessage(
-                                            context = context,
-                                            uri = recorded.uri,
-                                            messageType = MessageType.AUDIO,
-                                            caption = "",
-                                            sender = currentUser,
-                                            audioDurationMs = recorded.durationMs
-                                        )
-                                    }.onFailure { err ->
-                                        isRecording = false
-                                        viewModel.showStatusMessage(err.localizedMessage ?: "Voice note failed")
-                                    }
-                                },
+                        ) {
+                            Row(
                                 modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primary)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.Send,
-                                    contentDescription = "Send voice note",
-                                    tint = MaterialTheme.colorScheme.onPrimary
-                                )
+                                TextButton(
+                                    enabled = !isDiscardingRecording,
+                                    onClick = { isDiscardingRecording = true },
+                                    modifier = Modifier.testTag("discard_recording_button")
+                                ) {
+                                    Text("Cancel", color = MaterialTheme.colorScheme.error)
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.error)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Recording ${ChatDateFormatter.formatDuration(recordingMs)}",
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
+                                }
+                                IconButton(
+                                    enabled = !isDiscardingRecording,
+                                    onClick = {
+                                        voiceRecorder.stopAndFinalize().onSuccess { recorded ->
+                                            isRecording = false
+                                            isDiscardingRecording = false
+                                            viewModel.sendMediaMessage(
+                                                context = context,
+                                                uri = recorded.uri,
+                                                messageType = MessageType.AUDIO,
+                                                caption = "",
+                                                sender = currentUser,
+                                                audioDurationMs = recorded.durationMs
+                                            )
+                                        }.onFailure { err ->
+                                            isRecording = false
+                                            isDiscardingRecording = false
+                                            viewModel.showStatusMessage(err.localizedMessage ?: "Voice note failed")
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.Send,
+                                        contentDescription = "Send voice note",
+                                        tint = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                }
                             }
                         }
                     } else {

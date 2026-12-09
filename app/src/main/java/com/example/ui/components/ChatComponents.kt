@@ -54,7 +54,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import coil.compose.AsyncImage
+import coil.compose.AsyncImagePainter
 import com.example.data.repository.StorageRepository
 import com.example.ui.theme.OnlineEmerald
 import com.google.firebase.Timestamp
@@ -212,6 +227,58 @@ fun ErrorScreenState(
 }
 
 @Composable
+fun AnimatedChatImage(
+    imageUrl: String?,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+) {
+    val imageModel = rememberCoilImageModel(imageUrl)
+    var isLoaded by remember(imageUrl) { mutableStateOf(false) }
+    val scale = remember(imageUrl) { Animatable(0.92f) }
+    val alpha by animateFloatAsState(
+        targetValue = if (isLoaded) 1f else 0.45f,
+        animationSpec = tween(durationMillis = 320),
+        label = "chat_image_alpha"
+    )
+
+    LaunchedEffect(isLoaded) {
+        if (isLoaded) {
+            scale.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+    ) {
+        AsyncImage(
+            model = imageModel,
+            contentDescription = contentDescription,
+            onState = { state ->
+                if (state is AsyncImagePainter.State.Success) {
+                    isLoaded = true
+                }
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = scale.value
+                    scaleY = scale.value
+                    this.alpha = alpha
+                },
+            contentScale = contentScale
+        )
+    }
+}
+
+@Composable
 fun FullScreenImageDialog(
     imageUrl: String,
     title: String,
@@ -219,64 +286,136 @@ fun FullScreenImageDialog(
     onDownload: () -> Unit,
 ) {
     val imageModel = rememberCoilImageModel(imageUrl)
+    val enterScale = remember { Animatable(0.84f) }
+    val enterAlpha = remember { Animatable(0f) }
+    var zoomScale by remember { mutableStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    var showChrome by remember { mutableStateOf(true) }
+
+    val animatedZoom by animateFloatAsState(
+        targetValue = zoomScale,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "full_image_zoom"
+    )
+
+    LaunchedEffect(imageUrl) {
+        enterScale.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioLowBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            )
+        )
+    }
+    LaunchedEffect(imageUrl) {
+        enterAlpha.animateTo(1f, animationSpec = tween(240))
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
             modifier = Modifier.fillMaxSize(),
-            color = Color.Black
+            color = Color.Black.copy(alpha = enterAlpha.value)
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            val newScale = (zoomScale * zoom).coerceIn(1f, 4f)
+                            zoomScale = newScale
+                            offset = if (newScale > 1.02f) {
+                                Offset(
+                                    x = (offset.x + pan.x).coerceIn(-600f, 600f),
+                                    y = (offset.y + pan.y).coerceIn(-600f, 600f)
+                                )
+                            } else {
+                                Offset.Zero
+                            }
+                        }
+                    }
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onTap = { showChrome = !showChrome },
+                            onDoubleTap = {
+                                if (zoomScale > 1.2f) {
+                                    zoomScale = 1f
+                                    offset = Offset.Zero
+                                } else {
+                                    zoomScale = 2.5f
+                                }
+                            }
+                        )
+                    }
+            ) {
                 AsyncImage(
                     model = imageModel,
                     contentDescription = title,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(16.dp),
+                        .padding(12.dp)
+                        .graphicsLayer {
+                            val totalScale = enterScale.value * animatedZoom
+                            scaleX = totalScale
+                            scaleY = totalScale
+                            translationX = offset.x
+                            translationY = offset.y
+                            alpha = enterAlpha.value
+                        },
                     contentScale = ContentScale.Fit
                 )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 24.dp)
-                        .align(Alignment.TopCenter),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+
+                AnimatedVisibility(
+                    visible = showChrome,
+                    enter = fadeIn(tween(180)),
+                    exit = fadeOut(tween(180)),
+                    modifier = Modifier.align(Alignment.TopCenter)
                 ) {
-                    IconButton(
-                        onClick = onDismiss,
+                    Row(
                         modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.55f))
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 28.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Close preview",
-                            tint = Color.White
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.55f))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Close preview",
+                                tint = Color.White
+                            )
+                        }
+                        Text(
+                            text = title,
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 12.dp)
                         )
-                    }
-                    Text(
-                        text = title,
-                        color = Color.White,
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 12.dp)
-                    )
-                    IconButton(
-                        onClick = onDownload,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.55f))
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Download,
-                            contentDescription = "Download image",
-                            tint = Color.White
-                        )
+                        IconButton(
+                            onClick = onDownload,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.55f))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = "Download image",
+                                tint = Color.White
+                            )
+                        }
                     }
                 }
             }

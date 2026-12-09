@@ -453,3 +453,115 @@ test("Free inline media and chunked media subcollection enforce participant isol
   );
 });
 
+test("Stories enforce author ownership, bounded list queries, and safe viewer tracking", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const created = pastDate(5000);
+  const expires = new Date(Date.now() + 24 * 60 * 60 * 1000);
+
+  await assertSucceeds(
+    aliceDb.collection("stories").doc("story_1").set({
+      authorUid: ALICE_UID,
+      authorName: "Alice",
+      authorUsername: "alice_dev",
+      mediaType: "IMAGE",
+      mediaUrl: "data:image/jpeg;base64," + "A".repeat(1024),
+      caption: "Sunset walk",
+      gradientIndex: 0,
+      viewerUids: [],
+      createdAt: created,
+      expiresAt: expires,
+    })
+  );
+
+  // Bounded query succeeds; unbounded fails
+  await assertSucceeds(bobDb.collection("stories").limit(50).get());
+  await assertFails(bobDb.collection("stories").get());
+
+  // Bob can record his own view, but cannot spoof caption or remove viewers
+  await assertSucceeds(
+    bobDb.collection("stories").doc("story_1").update({
+      viewerUids: [BOB_UID],
+    })
+  );
+  await assertFails(
+    bobDb.collection("stories").doc("story_1").update({
+      caption: "Hacked caption",
+    })
+  );
+  await assertFails(bobDb.collection("stories").doc("story_1").delete());
+  await assertSucceeds(aliceDb.collection("stories").doc("story_1").delete());
+});
+
+test("Voice & Video calls and live audio frames enforce participant isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const callId = "call_alice_bob_1";
+  const t1 = pastDate(5000);
+
+  await assertSucceeds(
+    aliceDb.collection("calls").doc(callId).set({
+      conversationId: `dm_${ALICE_UID}_${BOB_UID}`,
+      callerId: ALICE_UID,
+      callerName: "Alice",
+      calleeId: BOB_UID,
+      calleeName: "Bob",
+      participantUids: [ALICE_UID, BOB_UID],
+      callType: "VOICE",
+      status: "RINGING",
+      callerMuted: false,
+      calleeMuted: false,
+      createdAt: t1,
+      updatedAt: t1,
+    })
+  );
+
+  // Bob answers the call
+  const t2 = pastDate(2000);
+  await assertSucceeds(
+    bobDb.collection("calls").doc(callId).update({
+      status: "ACTIVE",
+      startedAt: t2,
+      updatedAt: t2,
+    })
+  );
+
+  // Alice sends a compressed voice audio frame
+  await assertSucceeds(
+    aliceDb.collection("calls").doc(callId).collection("frames").doc("f_0").set({
+      participantUids: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      seq: 0,
+      data: "AAAA",
+      createdAt: t2,
+    })
+  );
+
+  // Bob queries frames cleanly
+  await assertSucceeds(
+    bobDb.collection("calls").doc(callId).collection("frames")
+      .where("participantUids", "array-contains", BOB_UID)
+      .get()
+  );
+
+  // Non-participant Charlie cannot read, answer, or inject frames
+  await assertFails(charlieDb.collection("calls").doc(callId).get());
+  await assertFails(
+    charlieDb.collection("calls").doc(callId).update({
+      status: "ENDED",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    charlieDb.collection("calls").doc(callId).collection("frames").doc("f_1").set({
+      participantUids: [ALICE_UID, BOB_UID],
+      senderId: CHARLIE_UID,
+      seq: 1,
+      data: "BBBB",
+      createdAt: pastDate(1000),
+    })
+  );
+});
+
+

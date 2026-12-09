@@ -97,6 +97,7 @@ fun ChatMessageBubbleRow(
     }
 
     var menuExpanded by remember { mutableStateOf(false) }
+    var isVaporizing by remember(message.id) { mutableStateOf(false) }
 
     val bubbleShape = if (isOwnMessage) {
         RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp)
@@ -127,6 +128,20 @@ fun ChatMessageBubbleRow(
         lineHeight = baseBodyStyle.lineHeight * fontScaleMultiplier,
     )
 
+    val dustColors = if (isOwnMessage) {
+        listOf(
+            MaterialTheme.colorScheme.primary,
+            MaterialTheme.colorScheme.secondary,
+            Color.White.copy(alpha = 0.9f),
+        )
+    } else {
+        listOf(
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+            MaterialTheme.colorScheme.onSurfaceVariant,
+            MaterialTheme.colorScheme.surfaceVariant,
+        )
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -143,15 +158,23 @@ fun ChatMessageBubbleRow(
             )
         }
 
-        Box {
-            Surface(
-                shape = bubbleShape,
-                color = bubbleColor,
-                tonalElevation = if (isOwnMessage) 0.dp else 2.dp,
-                shadowElevation = if (isOwnMessage) 0.dp else 1.dp,
-                modifier = Modifier
-                    .widthIn(min = 84.dp, max = 300.dp)
-                    .clip(bubbleShape)
+        VaporizeContainer(
+            isVaporizing = isVaporizing,
+            particleColors = dustColors,
+            onVaporizeComplete = {
+                isVaporizing = false
+                onDelete()
+            }
+        ) {
+            Box {
+                Surface(
+                    shape = bubbleShape,
+                    color = bubbleColor,
+                    tonalElevation = if (isOwnMessage) 0.dp else 2.dp,
+                    shadowElevation = if (isOwnMessage) 0.dp else 1.dp,
+                    modifier = Modifier
+                        .widthIn(min = 84.dp, max = 300.dp)
+                        .clip(bubbleShape)
                     .combinedClickable(
                         onClick = {
                             if (!message.deleted && message.messageType == MessageType.IMAGE && !message.mediaUrl.isNullOrBlank()) {
@@ -218,18 +241,16 @@ fun ChatMessageBubbleRow(
                         when (message.messageType) {
                             MessageType.IMAGE -> {
                                 if (!message.mediaUrl.isNullOrBlank()) {
-                                    val imageModel = rememberCoilImageModel(message.mediaUrl)
-                                    AsyncImage(
-                                        model = imageModel,
+                                    AnimatedChatImage(
+                                        imageUrl = message.mediaUrl,
                                         contentDescription = message.mediaName ?: "Shared image",
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(190.dp)
+                                            .height(196.dp)
                                             .clip(RoundedCornerShape(14.dp))
                                             .clickable {
                                                 onImageClick(message.mediaUrl, message.mediaName ?: "Photo")
-                                            },
-                                        contentScale = ContentScale.Crop
+                                            }
                                     )
                                 }
                                 if (message.text.isNotBlank()) {
@@ -435,7 +456,7 @@ fun ChatMessageBubbleRow(
                         },
                         onClick = {
                             menuExpanded = false
-                            onDelete()
+                            isVaporizing = true
                         }
                     )
                 } else {
@@ -448,6 +469,7 @@ fun ChatMessageBubbleRow(
                         }
                     )
                 }
+            }
             }
         }
     }

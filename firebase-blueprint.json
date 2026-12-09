@@ -105,6 +105,49 @@
         "createdAt": { "type": "string", "format": "date-time", "description": "Creation server timestamp." }
       },
       "required": ["reporterId", "reportedUserId", "reason", "details", "createdAt"]
+    },
+    "UserStory": {
+      "title": "UserStory",
+      "description": "24-hour disappearing photo or text status story published by a SiamChat user.",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorUsername": { "type": "string" },
+        "authorPhotoUrl": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["IMAGE", "TEXT"] },
+        "mediaUrl": { "type": "string" },
+        "caption": { "type": "string" },
+        "gradientIndex": { "type": "integer" },
+        "viewerUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorUid", "authorName", "authorUsername", "mediaType", "caption", "gradientIndex", "viewerUids", "createdAt", "expiresAt"]
+    },
+    "VoiceCallSession": {
+      "title": "VoiceCallSession",
+      "description": "Real-time voice or video call signaling session between two participants.",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string" },
+        "callerId": { "type": "string" },
+        "callerName": { "type": "string" },
+        "callerPhotoUrl": { "type": "string" },
+        "calleeId": { "type": "string" },
+        "calleeName": { "type": "string" },
+        "calleePhotoUrl": { "type": "string" },
+        "participantUids": { "type": "array" },
+        "callType": { "type": "string", "enum": ["VOICE", "VIDEO"] },
+        "status": { "type": "string", "enum": ["RINGING", "ACTIVE", "ENDED", "DECLINED", "MISSED"] },
+        "callerMuted": { "type": "boolean" },
+        "calleeMuted": { "type": "boolean" },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "endedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["conversationId", "callerId", "callerName", "calleeId", "calleeName", "participantUids", "callType", "status", "callerMuted", "calleeMuted", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -131,6 +174,14 @@
     "/reports/{reportId}": {
       "schema": { "$ref": "#/entities/UserReport" },
       "description": "Safety reports submitted by users."
+    },
+    "/stories/{storyId}": {
+      "schema": { "$ref": "#/entities/UserStory" },
+      "description": "24-hour user stories."
+    },
+    "/calls/{callId}": {
+      "schema": { "$ref": "#/entities/VoiceCallSession" },
+      "description": "Real-time 1:1 call signaling and live voice audio frame channel."
     }
   }
 }

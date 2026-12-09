@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -49,13 +50,21 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -88,16 +97,33 @@ fun ChatsListScreen(
     onCreateGroup: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
+    val context = LocalContext.current
     val conversationsState by viewModel.filteredConversations.collectAsStateWithLifecycle()
     val peerProfiles by viewModel.peerProfiles.collectAsStateWithLifecycle()
     val searchQuery by viewModel.chatSearchQuery.collectAsStateWithLifecycle()
     val selectedFilter by viewModel.selectedFilter.collectAsStateWithLifecycle()
+    val activeStories by viewModel.activeStories.collectAsStateWithLifecycle()
+    val isPublishingStory by viewModel.isPublishingStory.collectAsStateWithLifecycle()
+    val actionMessage by viewModel.actionMessage.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+
+    var showCreateStoryDialog by remember { mutableStateOf(false) }
+    var viewingStoryAuthorUid by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(actionMessage) {
+        actionMessage?.let {
+            snackbarHostState.showSnackbar(it)
+            viewModel.clearActionMessage()
+        }
+    }
 
     val onlinePeers = peerProfiles.values
         .filter { it.uid != currentUser.uid && it.online }
         .sortedBy { it.displayName }
+
+    val primaryGlow = MaterialTheme.colorScheme.primary
+    val secondaryGlow = MaterialTheme.colorScheme.secondary
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -116,6 +142,26 @@ fun ChatsListScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .drawBehind {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(primaryGlow.copy(alpha = 0.08f), Color.Transparent),
+                            center = Offset(size.width * 0.85f, size.height * 0.06f),
+                            radius = size.width * 0.7f
+                        ),
+                        radius = size.width * 0.7f,
+                        center = Offset(size.width * 0.85f, size.height * 0.06f)
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(secondaryGlow.copy(alpha = 0.06f), Color.Transparent),
+                            center = Offset(size.width * 0.1f, size.height * 0.18f),
+                            radius = size.width * 0.55f
+                        ),
+                        radius = size.width * 0.55f,
+                        center = Offset(size.width * 0.1f, size.height * 0.18f)
+                    )
+                }
                 .padding(innerPadding),
             contentAlignment = Alignment.TopCenter
         ) {
@@ -176,6 +222,17 @@ fun ChatsListScreen(
                         }
                     }
                 }
+
+                // Stories Strip (24h Photo & Text Statuses)
+                StoriesStripRow(
+                    stories = activeStories,
+                    currentUser = currentUser,
+                    peerProfiles = peerProfiles,
+                    onAddStoryClick = { showCreateStoryDialog = true },
+                    onOpenAuthorStories = { authorUid -> viewingStoryAuthorUid = authorUid }
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
 
                 // Search Pill Bar
                 OutlinedTextField(
@@ -315,7 +372,8 @@ fun ChatsListScreen(
                                         conversation = conversation,
                                         currentUserId = currentUser.uid,
                                         peer = peer,
-                                        onClick = { onOpenConversation(conversation.id) }
+                                        onClick = { onOpenConversation(conversation.id) },
+                                        modifier = Modifier.animateItem()
                                     )
                                 }
                             }
@@ -325,6 +383,44 @@ fun ChatsListScreen(
             }
         }
     }
+
+    if (showCreateStoryDialog) {
+        CreateStoryDialog(
+            isSubmitting = isPublishingStory,
+            onDismiss = { showCreateStoryDialog = false },
+            onPublishImageStory = { uri, caption ->
+                viewModel.publishImageStory(context, uri, caption) {
+                    showCreateStoryDialog = false
+                }
+            },
+            onPublishTextStory = { text, gradientIndex ->
+                viewModel.publishTextStory(text, gradientIndex) {
+                    showCreateStoryDialog = false
+                }
+            }
+        )
+    }
+
+    val openAuthorUid = viewingStoryAuthorUid
+    if (openAuthorUid != null && activeStories.isNotEmpty()) {
+        FullScreenStoryViewerDialog(
+            allStories = activeStories,
+            initialAuthorUid = openAuthorUid,
+            currentUser = currentUser,
+            peerProfiles = peerProfiles,
+            onMarkViewed = { story -> viewModel.markStoryViewed(story) },
+            onDeleteStory = { story -> viewModel.deleteStory(story.id) },
+            onReplyToStory = { story, reply ->
+                viewModel.replyToStory(story, reply) { convId ->
+                    viewingStoryAuthorUid = null
+                    if (convId != null) {
+                        onOpenConversation(convId)
+                    }
+                }
+            },
+            onDismiss = { viewingStoryAuthorUid = null }
+        )
+    }
 }
 
 @Composable
@@ -333,6 +429,7 @@ private fun ConversationRowCard(
     currentUserId: String,
     peer: UserProfile?,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val isGroup = conversation.conversationType == ConversationType.GROUP
     val title = if (isGroup) {
@@ -348,15 +445,23 @@ private fun ConversationRowCard(
     )
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (unread > 0) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+            }
+        ),
         color = if (unread > 0) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.32f)
         } else {
-            MaterialTheme.colorScheme.surface
+            MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
         },
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(22.dp))
             .clickable(onClick = onClick)
             .testTag("conversation_card_${conversation.id}")
     ) {
