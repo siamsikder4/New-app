@@ -131,7 +131,7 @@ class SocialRepository(
 
     fun observePostComments(postId: String): Flow<List<PostComment>> =
         db.collection("posts").document(postId).collection("comments")
-            .limit(50)
+            .limit(100)
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects(PostComment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -143,7 +143,13 @@ class SocialRepository(
                 throw error
             }
 
-    suspend fun addPostComment(post: FeedPost, author: UserProfile, text: String): Result<Unit> {
+    suspend fun addPostComment(
+        post: FeedPost,
+        author: UserProfile,
+        text: String,
+        parentCommentId: String? = null,
+        replyToAuthorName: String? = null,
+    ): Result<Unit> {
         val clean = text.trim().take(400)
         if (clean.isEmpty()) return Result.failure(IllegalArgumentException("Comment cannot be empty."))
         val postRef = db.collection("posts").document(post.id)
@@ -155,7 +161,11 @@ class SocialRepository(
                 "authorName" to author.displayName.ifBlank { author.username }.take(80),
                 "authorPhotoUrl" to author.photoUrl?.takeIf { it.isNotBlank() },
                 "text" to clean,
+                "parentCommentId" to parentCommentId?.takeIf { it.isNotBlank() }?.take(128),
+                "replyToAuthorName" to replyToAuthorName?.takeIf { it.isNotBlank() }?.take(80),
+                "upvotedBy" to emptyList<String>(),
                 "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
             ).filterValues { it != null } as Map<String, Any>
             commentRef.set(payload).await()
             postRef.update(
@@ -169,6 +179,32 @@ class SocialRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, commentRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleCommentUpvote(postId: String, comment: PostComment): Result<Unit> {
+        val uid = requireUserId()
+        val docRef = db.collection("posts").document(postId).collection("comments").document(comment.id)
+        return try {
+            val alreadyUpvoted = comment.upvotedBy.contains(uid)
+            val update = if (alreadyUpvoted) {
+                mapOf(
+                    "upvotedBy" to FieldValue.arrayRemove(uid),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            } else {
+                mapOf(
+                    "upvotedBy" to FieldValue.arrayUnion(uid),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            }
+            docRef.update(update).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
             Result.failure(e)
         }
     }

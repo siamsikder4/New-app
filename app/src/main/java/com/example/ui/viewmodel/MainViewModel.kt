@@ -865,13 +865,28 @@ class MainViewModel(
     fun observePostComments(postId: String): Flow<List<PostComment>> =
         socialRepository?.observePostComments(postId) ?: flowOf(emptyList())
 
-    fun addPostComment(post: FeedPost, text: String, onDone: () -> Unit) {
+    fun addPostComment(
+        post: FeedPost,
+        text: String,
+        parentCommentId: String? = null,
+        replyToAuthorName: String? = null,
+        onDone: () -> Unit,
+    ) {
         val current = (currentUserProfile.value as? UiState.Success)?.data ?: return
         val repo = socialRepository ?: return
         viewModelScope.launch {
-            repo.addPostComment(post, current, text)
+            repo.addPostComment(post, current, text, parentCommentId, replyToAuthorName)
                 .onSuccess { onDone() }
                 .onFailure { _actionMessage.value = it.localizedMessage ?: "Comment failed." }
+        }
+    }
+
+    fun toggleCommentUpvote(postId: String, comment: PostComment) {
+        val repo = socialRepository ?: return
+        viewModelScope.launch {
+            repo.toggleCommentUpvote(postId, comment).onFailure {
+                _actionMessage.value = it.localizedMessage ?: "Failed to update vote."
+            }
         }
     }
 

@@ -383,8 +383,7 @@ fun ChatsListScreen(
                                                 conversation = conversation,
                                                 currentUserId = currentUser.uid,
                                                 peer = peer,
-                                                onClick = { onOpenConversation(conversation.id) },
-                                                modifier = Modifier.animateItem()
+                                                onClick = { onOpenConversation(conversation.id) }
                                             )
                                         }
                                     }

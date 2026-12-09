@@ -34,8 +34,7 @@ private data class VaporizeParticle(
 
 /**
  * Telegram-inspired "Thanos Snap" vaporize disintegration container.
- * When [isVaporizing] becomes true, the child sweeps away into glowing dust particles
- * and invokes [onVaporizeComplete] once the dissolve finishes.
+ * Uses a zero-overhead fast path when [isVaporizing] is false so scrolling lists stay smooth.
  */
 @Composable
 fun VaporizeContainer(
@@ -44,6 +43,30 @@ fun VaporizeContainer(
     onVaporizeComplete: () -> Unit,
     modifier: Modifier = Modifier,
     durationMs: Int = 720,
+    content: @Composable () -> Unit,
+) {
+    if (!isVaporizing) {
+        Box(modifier = modifier) {
+            content()
+        }
+        return
+    }
+
+    VaporizeActiveContainer(
+        particleColors = particleColors,
+        onVaporizeComplete = onVaporizeComplete,
+        modifier = modifier,
+        durationMs = durationMs,
+        content = content
+    )
+}
+
+@Composable
+private fun VaporizeActiveContainer(
+    particleColors: List<Color>,
+    onVaporizeComplete: () -> Unit,
+    modifier: Modifier,
+    durationMs: Int,
     content: @Composable () -> Unit,
 ) {
     val progress = remember { Animatable(0f) }
@@ -68,17 +91,13 @@ fun VaporizeContainer(
         }
     }
 
-    LaunchedEffect(isVaporizing) {
-        if (isVaporizing) {
-            progress.snapTo(0f)
-            progress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing)
-            )
-            onVaporizeComplete()
-        } else {
-            progress.snapTo(0f)
-        }
+    LaunchedEffect(Unit) {
+        progress.snapTo(0f)
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing)
+        )
+        onVaporizeComplete()
     }
 
     Box(modifier = modifier) {
@@ -86,62 +105,54 @@ fun VaporizeContainer(
         Box(
             modifier = Modifier
                 .graphicsLayer {
-                    if (isVaporizing || p > 0f) {
-                        alpha = (1f - p * 1.15f).coerceIn(0f, 1f)
-                        scaleX = 1f - p * 0.05f
-                        scaleY = 1f - p * 0.05f
-                        translationY = -p * 10f
-                    }
+                    alpha = (1f - p * 1.15f).coerceIn(0f, 1f)
+                    scaleX = 1f - p * 0.05f
+                    scaleY = 1f - p * 0.05f
+                    translationY = -p * 10f
                 }
                 .drawWithContent {
-                    if (!isVaporizing && p <= 0f) {
-                        drawContent()
-                    } else {
-                        val wipeX = size.width * (p * 1.18f).coerceIn(0f, 1f)
-                        clipRect(
-                            left = wipeX,
-                            top = 0f,
-                            right = size.width,
-                            bottom = size.height,
-                            clipOp = ClipOp.Intersect
-                        ) {
-                            this@drawWithContent.drawContent()
-                        }
+                    val wipeX = size.width * (p * 1.18f).coerceIn(0f, 1f)
+                    clipRect(
+                        left = wipeX,
+                        top = 0f,
+                        right = size.width,
+                        bottom = size.height,
+                        clipOp = ClipOp.Intersect
+                    ) {
+                        this@drawWithContent.drawContent()
                     }
                 }
         ) {
             content()
         }
 
-        if (isVaporizing || p > 0f) {
-            val palette = particleColors.ifEmpty { listOf(Color(0xFF155EEF), Color(0xFF06AED4), Color.White) }
-            Canvas(modifier = Modifier.matchParentSize()) {
-                val w = size.width
-                val h = size.height
-                if (w <= 0f || h <= 0f) return@Canvas
+        val palette = particleColors.ifEmpty { listOf(Color(0xFF6B8051), Color(0xFFE7D996), Color.White) }
+        Canvas(modifier = Modifier.matchParentSize()) {
+            val w = size.width
+            val h = size.height
+            if (w <= 0f || h <= 0f) return@Canvas
 
-                val maxSpread = maxOf(w * 0.45f, 80f)
-                particles.forEach { pt ->
-                    val localT = ((p - pt.triggerAt) / (1f - pt.triggerAt)).coerceIn(0f, 1f)
-                    if (localT > 0f && localT < 1f) {
-                        val alpha = (1f - localT) * (1f - localT * 0.4f)
-                        val wobble = sin(localT * 9f + pt.phase) * 6.dp.toPx()
-                        val px = pt.normX * w + pt.driftX * maxSpread * localT + wobble
-                        val py = pt.normY * h + pt.driftY * maxSpread * localT
-                        val r = (pt.radiusDp.dp.toPx() * (1f - localT * 0.55f)).coerceAtLeast(0.8f)
-                        val baseColor = palette[pt.colorIndex % palette.size]
+            val maxSpread = maxOf(w * 0.45f, 80f)
+            particles.forEach { pt ->
+                val localT = ((p - pt.triggerAt) / (1f - pt.triggerAt)).coerceIn(0f, 1f)
+                if (localT > 0f && localT < 1f) {
+                    val alpha = (1f - localT) * (1f - localT * 0.4f)
+                    val wobble = sin(localT * 9f + pt.phase) * 6.dp.toPx()
+                    val px = pt.normX * w + pt.driftX * maxSpread * localT + wobble
+                    val py = pt.normY * h + pt.driftY * maxSpread * localT
+                    val r = (pt.radiusDp.dp.toPx() * (1f - localT * 0.55f)).coerceAtLeast(0.8f)
+                    val baseColor = palette[pt.colorIndex % palette.size]
 
-                        drawCircle(
-                            color = baseColor.copy(alpha = (alpha * 0.35f).coerceIn(0f, 1f)),
-                            radius = r * 1.9f,
-                            center = Offset(px, py)
-                        )
-                        drawCircle(
-                            color = baseColor.copy(alpha = alpha.coerceIn(0f, 1f)),
-                            radius = r,
-                            center = Offset(px, py)
-                        )
-                    }
+                    drawCircle(
+                        color = baseColor.copy(alpha = (alpha * 0.35f).coerceIn(0f, 1f)),
+                        radius = r * 1.9f,
+                        center = Offset(px, py)
+                    )
+                    drawCircle(
+                        color = baseColor.copy(alpha = alpha.coerceIn(0f, 1f)),
+                        radius = r,
+                        center = Offset(px, py)
+                    )
                 }
             }
         }

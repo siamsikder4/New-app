@@ -201,7 +201,11 @@ service cloud.firestore {
              data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
              data.text is string && data.text.size() >= 1 && data.text.size() <= 400 &&
              isValidTimestamp(data.createdAt) &&
-             (!('authorPhotoUrl' in data) || (data.authorPhotoUrl is string && data.authorPhotoUrl.size() <= 200000));
+             (!('authorPhotoUrl' in data) || (data.authorPhotoUrl is string && data.authorPhotoUrl.size() <= 200000)) &&
+             (!('parentCommentId' in data) || (data.parentCommentId is string && data.parentCommentId.size() >= 1 && data.parentCommentId.size() <= 128)) &&
+             (!('replyToAuthorName' in data) || (data.replyToAuthorName is string && data.replyToAuthorName.size() >= 1 && data.replyToAuthorName.size() <= 80)) &&
+             (!('upvotedBy' in data) || (data.upvotedBy is list && data.upvotedBy.size() <= 500 && (data.upvotedBy.size() == 0 || data.upvotedBy[0] is string))) &&
+             (!('updatedAt' in data) || isValidTimestamp(data.updatedAt));
     }
 
     function isValidUserLike(data) {
@@ -557,17 +561,40 @@ service cloud.firestore {
 
       match /comments/{commentId} {
         allow get: if isSignedIn() && isValidId(postId) && isValidId(commentId);
-        allow list: if isSignedIn() && request.query.limit <= 50;
+        allow list: if isSignedIn() && request.query.limit <= 100;
 
         allow create: if isSignedIn() &&
                          isValidId(postId) &&
                          isValidId(commentId) &&
                          incoming().keys().hasAll(['authorUid', 'authorName', 'text', 'createdAt']) &&
-                         incoming().keys().hasOnly(['authorUid', 'authorName', 'authorPhotoUrl', 'text', 'createdAt']) &&
+                         incoming().keys().hasOnly(['authorUid', 'authorName', 'authorPhotoUrl', 'text', 'parentCommentId', 'replyToAuthorName', 'upvotedBy', 'createdAt', 'updatedAt']) &&
                          isValidPostComment(incoming()) &&
-                         incoming().authorUid == request.auth.uid;
+                         incoming().authorUid == request.auth.uid &&
+                         (!('upvotedBy' in incoming()) || incoming().upvotedBy.size() == 0);
 
-        allow update: if false;
+        allow update: if isSignedIn() &&
+                         isValidId(postId) &&
+                         isValidId(commentId) &&
+                         isValidPostComment(incoming()) &&
+                         incoming().authorUid == existing().authorUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['upvotedBy', 'updatedAt']) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         (
+                           (!('upvotedBy' in existing()) && incoming().upvotedBy == [request.auth.uid]) ||
+                           ('upvotedBy' in existing() &&
+                            (
+                              (incoming().upvotedBy.size() == existing().upvotedBy.size() + 1 &&
+                               request.auth.uid in incoming().upvotedBy &&
+                               !(request.auth.uid in existing().upvotedBy) &&
+                               incoming().upvotedBy.hasAll(existing().upvotedBy)) ||
+                              (incoming().upvotedBy.size() + 1 == existing().upvotedBy.size() &&
+                               request.auth.uid in existing().upvotedBy &&
+                               !(request.auth.uid in incoming().upvotedBy) &&
+                               existing().upvotedBy.hasAll(incoming().upvotedBy))
+                            ))
+                         );
+
         allow delete: if isSignedIn() && isValidId(postId) && isValidId(commentId) && existing().authorUid == request.auth.uid;
       }
     }

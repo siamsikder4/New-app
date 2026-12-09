@@ -677,13 +677,49 @@ test("Social Feed posts and comments enforce author ownership and bounded lists"
       authorUid: BOB_UID,
       authorName: "Bob",
       text: "Great shot!",
+      upvotedBy: [],
       createdAt: pastDate(1500),
+      updatedAt: pastDate(1500),
     })
   );
   await assertSucceeds(
     bobDb.collection("posts").doc("post_1").update({
       commentCount: 1,
       updatedAt: pastDate(1400),
+    })
+  );
+
+  // Alice replies to Bob's comment and upvotes it
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("post_1").collection("comments").doc("c_2").set({
+      authorUid: ALICE_UID,
+      authorName: "Alice",
+      text: "Thank you Bob!",
+      parentCommentId: "c_1",
+      replyToAuthorName: "Bob",
+      upvotedBy: [],
+      createdAt: pastDate(1200),
+      updatedAt: pastDate(1200),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("post_1").collection("comments").doc("c_1").update({
+      upvotedBy: [ALICE_UID],
+      updatedAt: pastDate(1100),
+    })
+  );
+
+  // Alice cannot spoof Charlie's vote or edit Bob's comment text
+  await assertFails(
+    aliceDb.collection("posts").doc("post_1").collection("comments").doc("c_1").update({
+      upvotedBy: [ALICE_UID, CHARLIE_UID],
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("posts").doc("post_1").collection("comments").doc("c_1").update({
+      text: "Edited by someone else",
+      updatedAt: pastDate(1000),
     })
   );
 

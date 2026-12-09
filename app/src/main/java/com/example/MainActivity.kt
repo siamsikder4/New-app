@@ -673,6 +673,9 @@ private fun AuthenticatedShongiApp(
                                         currentUser = profile,
                                         onOpenUserProfile = { uid ->
                                             navController.navigate(UserProfileViewRoute(uid))
+                                        },
+                                        onOpenConversation = { cid ->
+                                            navController.navigate(ChatDetailRoute(cid))
                                         }
                                     )
                                 }

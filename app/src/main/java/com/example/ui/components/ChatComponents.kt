@@ -70,7 +70,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import android.util.LruCache
 import coil.compose.AsyncImage
-import coil.compose.AsyncImagePainter
+import coil.request.ImageRequest
 import com.example.data.repository.StorageRepository
 import com.example.ui.theme.OnlineEmerald
 import com.google.firebase.Timestamp
@@ -97,22 +97,53 @@ private object InlineDataUriCache {
 }
 
 @Composable
-fun rememberCoilImageModel(url: String?): Any? {
+fun rememberCoilImageModel(
+    url: String?,
+    maxSizePx: Int = 960,
+): Any? {
+    val context = LocalContext.current
     val isDataUri = url != null && url.startsWith("data:")
     val cachedBytes = remember(url) {
-        if (isDataUri) InlineDataUriCache.get(url!!) else null
+        if (isDataUri) InlineDataUriCache.get(url) else null
     }
-    if (!isDataUri) return url
-    if (cachedBytes != null) return cachedBytes
 
-    val decoded by androidx.compose.runtime.produceState<Any?>(initialValue = null, key1 = url) {
-        value = withContext(Dispatchers.Default) {
-            StorageRepository.decodeInlineDataUri(url!!)?.also { bytes ->
-                InlineDataUriCache.put(url, bytes)
+    if (!isDataUri) {
+        return remember(url, maxSizePx) {
+            url?.takeIf { it.isNotBlank() }?.let { safeUrl ->
+                ImageRequest.Builder(context)
+                    .data(safeUrl)
+                    .size(maxSizePx)
+                    .allowRgb565(true)
+                    .crossfade(false)
+                    .build()
             }
         }
     }
-    return decoded
+
+    val decodedBytes by androidx.compose.runtime.produceState<ByteArray?>(
+        initialValue = cachedBytes,
+        key1 = url
+    ) {
+        value = InlineDataUriCache.get(url)
+            ?: withContext(Dispatchers.Default) {
+                StorageRepository.decodeInlineDataUri(url)?.also { bytes ->
+                    InlineDataUriCache.put(url, bytes)
+                }
+            }
+    }
+
+    return remember(url, decodedBytes, maxSizePx) {
+        decodedBytes?.let { bytes ->
+            val key = "inline_${url.length}_${url.hashCode()}_${url.takeLast(16)}_$maxSizePx"
+            ImageRequest.Builder(context)
+                .data(bytes)
+                .memoryCacheKey(key)
+                .size(maxSizePx)
+                .allowRgb565(true)
+                .crossfade(false)
+                .build()
+        }
+    }
 }
 
 @Composable
@@ -133,7 +164,7 @@ fun UserAvatar(
         }
     }
 
-    val imageModel = rememberCoilImageModel(photoUrl)
+    val imageModel = rememberCoilImageModel(photoUrl, maxSizePx = 220)
 
     Box(modifier = modifier.size(size)) {
         if (!photoUrl.isNullOrBlank()) {
@@ -258,30 +289,9 @@ fun AnimatedChatImage(
     contentDescription: String,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
+    maxSizePx: Int = 1080,
 ) {
-    val wasPreCached = remember(imageUrl) {
-        imageUrl != null && (!imageUrl.startsWith("data:") || InlineDataUriCache.get(imageUrl) != null)
-    }
-    val imageModel = rememberCoilImageModel(imageUrl)
-    var isLoaded by remember(imageUrl) { mutableStateOf(wasPreCached) }
-    val scale = remember(imageUrl) { Animatable(if (wasPreCached) 1f else 0.96f) }
-    val alpha by animateFloatAsState(
-        targetValue = if (isLoaded) 1f else 0.55f,
-        animationSpec = tween(durationMillis = if (wasPreCached) 90 else 220),
-        label = "chat_image_alpha"
-    )
-
-    LaunchedEffect(isLoaded) {
-        if (isLoaded && scale.value < 0.999f) {
-            scale.animateTo(
-                targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMedium
-                )
-            )
-        }
-    }
+    val imageModel = rememberCoilImageModel(imageUrl, maxSizePx = maxSizePx)
 
     Box(
         modifier = modifier
@@ -290,18 +300,7 @@ fun AnimatedChatImage(
         AsyncImage(
             model = imageModel,
             contentDescription = contentDescription,
-            onState = { state ->
-                if (state is AsyncImagePainter.State.Success) {
-                    isLoaded = true
-                }
-            },
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    scaleX = scale.value
-                    scaleY = scale.value
-                    this.alpha = alpha
-                },
+            modifier = Modifier.fillMaxSize(),
             contentScale = contentScale
         )
     }
@@ -314,7 +313,7 @@ fun FullScreenImageDialog(
     onDismiss: () -> Unit,
     onDownload: () -> Unit,
 ) {
-    val imageModel = rememberCoilImageModel(imageUrl)
+    val imageModel = rememberCoilImageModel(imageUrl, maxSizePx = 1920)
     val enterScale = remember { Animatable(0.84f) }
     val enterAlpha = remember { Animatable(0f) }
     var zoomScale by remember { mutableStateOf(1f) }

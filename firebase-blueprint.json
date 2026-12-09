@@ -177,14 +177,18 @@
     },
     "PostComment": {
       "title": "PostComment",
-      "description": "Comment on a social feed post.",
+      "description": "Threaded Reddit-style comment on a social feed post with upvote support.",
       "type": "object",
       "properties": {
         "authorUid": { "type": "string" },
         "authorName": { "type": "string" },
         "authorPhotoUrl": { "type": "string" },
         "text": { "type": "string" },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "parentCommentId": { "type": "string" },
+        "replyToAuthorName": { "type": "string" },
+        "upvotedBy": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["authorUid", "authorName", "text", "createdAt"]
     },

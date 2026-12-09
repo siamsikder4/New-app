@@ -636,9 +636,14 @@ fun ProfileDashboardScreen(
     val openCommentsPost = commentsPost
     if (openCommentsPost != null) {
         val latestPost = feedPosts.firstOrNull { it.id == openCommentsPost.id } ?: openCommentsPost
-        PostCommentsDialog(
+        PostCommentsBottomSheet(
             post = latestPost,
+            currentUser = currentUser,
             viewModel = viewModel,
+            onAuthorClick = { uid ->
+                commentsPost = null
+                onOpenUserProfile(uid)
+            },
             onDismiss = { commentsPost = null }
         )
     }
@@ -1223,9 +1228,11 @@ fun EditProfileTabbedScreen(
     val openCommentsPost = commentsPost
     if (openCommentsPost != null) {
         val latestPost = feedPosts.firstOrNull { it.id == openCommentsPost.id } ?: openCommentsPost
-        PostCommentsDialog(
+        PostCommentsBottomSheet(
             post = latestPost,
+            currentUser = currentUser,
             viewModel = viewModel,
+            onAuthorClick = { commentsPost = null },
             onDismiss = { commentsPost = null }
         )
     }

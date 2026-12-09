@@ -316,7 +316,11 @@ data class PostComment(
     val authorName: String = "",
     val authorPhotoUrl: String? = null,
     val text: String = "",
+    val parentCommentId: String? = null,
+    val replyToAuthorName: String? = null,
+    val upvotedBy: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
 )
 
 @Keep
