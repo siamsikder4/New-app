@@ -11,6 +11,10 @@
         "displayName": { "type": "string", "description": "User full or display name." },
         "bio": { "type": "string", "description": "Optional status/bio text." },
         "photoUrl": { "type": "string", "description": "Optional Firebase Storage avatar URL." },
+        "city": { "type": "string", "description": "Optional user city or location." },
+        "age": { "type": "integer", "description": "Optional user age (18-120)." },
+        "interests": { "type": "array", "description": "Optional list of interest tags." },
+        "galleryPhotos": { "type": "array", "description": "Optional list of up to 6 gallery photo URLs." },
         "online": { "type": "boolean", "description": "Current online presence status." },
         "lastSeen": { "type": "string", "format": "date-time", "description": "Last active server timestamp." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Creation server timestamp." },
@@ -148,6 +152,57 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["conversationId", "callerId", "callerName", "calleeId", "calleeName", "participantUids", "callType", "status", "callerMuted", "calleeMuted", "createdAt", "updatedAt"]
+    },
+    "FeedPost": {
+      "title": "FeedPost",
+      "description": "Social feed post published by a SHONGI user with optional photos, likes, and comment count.",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorUsername": { "type": "string" },
+        "authorPhotoUrl": { "type": "string" },
+        "authorAge": { "type": "integer" },
+        "category": { "type": "string" },
+        "text": { "type": "string" },
+        "photoUrls": { "type": "array" },
+        "likedBy": { "type": "array" },
+        "commentCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorUid", "authorName", "authorUsername", "category", "text", "photoUrls", "likedBy", "commentCount", "createdAt", "updatedAt"]
+    },
+    "PostComment": {
+      "title": "PostComment",
+      "description": "Comment on a social feed post.",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorPhotoUrl": { "type": "string" },
+        "text": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorUid", "authorName", "text", "createdAt"]
+    },
+    "UserLike": {
+      "title": "UserLike",
+      "description": "Directed profile like from one user to another for mutual matching.",
+      "type": "object",
+      "properties": {
+        "fromUid": { "type": "string" },
+        "toUid": { "type": "string" },
+        "participantUids": { "type": "array" },
+        "fromName": { "type": "string" },
+        "fromUsername": { "type": "string" },
+        "fromPhotoUrl": { "type": "string" },
+        "toName": { "type": "string" },
+        "toUsername": { "type": "string" },
+        "toPhotoUrl": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fromUid", "toUid", "participantUids", "fromName", "toName", "createdAt"]
     }
   },
   "firestore": {
@@ -182,6 +237,18 @@
     "/calls/{callId}": {
       "schema": { "$ref": "#/entities/VoiceCallSession" },
       "description": "Real-time 1:1 call signaling and live voice audio frame channel."
+    },
+    "/posts/{postId}": {
+      "schema": { "$ref": "#/entities/FeedPost" },
+      "description": "Social feed posts."
+    },
+    "/posts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/PostComment" },
+      "description": "Comments belonging to a social feed post."
+    },
+    "/likes/{likeId}": {
+      "schema": { "$ref": "#/entities/UserLike" },
+      "description": "User likes and mutual matches."
     }
   }
 }

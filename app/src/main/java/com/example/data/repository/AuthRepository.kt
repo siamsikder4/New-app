@@ -127,12 +127,20 @@ class AuthRepository(
         displayNameInput: String,
         bioInput: String,
         photoUrl: String?,
+        cityInput: String? = null,
+        ageInput: Int? = null,
+        interestsInput: List<String>? = null,
+        galleryPhotosInput: List<String>? = null,
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("User must be signed in."))
         val normalized = normalizeUsername(usernameInput)
         val trimmedName = displayNameInput.trim()
         val trimmedBio = bioInput.trim()
+        val trimmedCity = cityInput?.trim()?.take(60)
+        val validAge = ageInput?.takeIf { it in 18..120 }
+        val cleanInterests = interestsInput?.map { it.trim().take(30) }?.filter { it.isNotEmpty() }?.distinct()?.take(12)
+        val cleanGallery = galleryPhotosInput?.filter { it.isNotBlank() }?.take(6)
 
         if (!USERNAME_REGEX.matches(normalized)) {
             return Result.failure(IllegalArgumentException("Username must be 3-24 characters using letters, numbers, or underscores."))
@@ -188,9 +196,11 @@ class AuthRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
-                if (!photoUrl.isNullOrBlank()) {
-                    createPayload["photoUrl"] = photoUrl
-                }
+                if (!photoUrl.isNullOrBlank()) createPayload["photoUrl"] = photoUrl
+                if (!trimmedCity.isNullOrBlank()) createPayload["city"] = trimmedCity
+                if (validAge != null) createPayload["age"] = validAge
+                if (cleanInterests != null) createPayload["interests"] = cleanInterests
+                if (cleanGallery != null) createPayload["galleryPhotos"] = cleanGallery
                 userDocRef.set(createPayload).await()
             } else {
                 val updatePayload = mutableMapOf<String, Any>(
@@ -202,9 +212,11 @@ class AuthRepository(
                     "lastSeen" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
-                if (!photoUrl.isNullOrBlank()) {
-                    updatePayload["photoUrl"] = photoUrl
-                }
+                if (!photoUrl.isNullOrBlank()) updatePayload["photoUrl"] = photoUrl
+                if (trimmedCity != null) updatePayload["city"] = trimmedCity
+                if (validAge != null) updatePayload["age"] = validAge
+                if (cleanInterests != null) updatePayload["interests"] = cleanInterests
+                if (cleanGallery != null) updatePayload["galleryPhotos"] = cleanGallery
                 userDocRef.update(updatePayload).await()
             }
 

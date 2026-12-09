@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "SiamChat"
+rootProject.name = "SHONGI"
 
 include(":app")

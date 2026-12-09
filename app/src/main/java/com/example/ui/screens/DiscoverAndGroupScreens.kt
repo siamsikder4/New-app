@@ -5,11 +5,14 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,13 +26,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Call
@@ -38,8 +45,10 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.GroupAdd
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
@@ -85,11 +94,15 @@ import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.data.repository.ChatRepository
 import com.example.data.repository.UploadState
+import com.example.ui.components.AnimatedChatImage
 import com.example.ui.components.ChatDateFormatter
 import com.example.ui.components.ErrorScreenState
+import com.example.ui.components.FullScreenImageDialog
 import com.example.ui.components.LoadingScreenState
 import com.example.ui.components.ReportUserDialog
 import com.example.ui.components.UserAvatar
+import com.example.ui.theme.OliveAccentDeep
+import com.example.ui.theme.WarmSandCard
 import com.example.ui.viewmodel.ChatDetailViewModel
 import com.example.ui.viewmodel.MainViewModel
 import kotlinx.coroutines.launch
@@ -108,6 +121,7 @@ fun PeopleDiscoverScreen(
     val query by viewModel.userSearchQuery.collectAsStateWithLifecycle()
     val usersState by viewModel.discoveredUsers.collectAsStateWithLifecycle()
     val contactMatches by viewModel.contactMatches.collectAsStateWithLifecycle()
+    val likedByMeUids by viewModel.likedByMeUids.collectAsStateWithLifecycle()
     val actionMessage by viewModel.actionMessage.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var showContactsConsentDialog by remember { mutableStateOf(false) }
@@ -277,6 +291,8 @@ fun PeopleDiscoverScreen(
                                     items(contactMatches, key = { "c_${it.uid}" }) { user ->
                                         UserDirectoryRow(
                                             user = user,
+                                            isLiked = likedByMeUids.contains(user.uid),
+                                            onToggleLike = { viewModel.toggleLikeUser(user) },
                                             onViewProfile = { onOpenUserProfile(user.uid) },
                                             onStartChat = {
                                                 if (!isOpeningChat) {
@@ -313,6 +329,8 @@ fun PeopleDiscoverScreen(
                                     items(list, key = { it.uid }) { user ->
                                         UserDirectoryRow(
                                             user = user,
+                                            isLiked = likedByMeUids.contains(user.uid),
+                                            onToggleLike = { viewModel.toggleLikeUser(user) },
                                             onViewProfile = { onOpenUserProfile(user.uid) },
                                             onStartChat = {
                                                 if (!isOpeningChat) {
@@ -349,7 +367,7 @@ fun PeopleDiscoverScreen(
             title = { Text("Contacts Privacy Notice") },
             text = {
                 Text(
-                    "SiamChat reads contact display names locally on your device only to match with already-registered SiamChat users. Your address book is never uploaded or stored on our servers."
+                    "SHONGI reads contact display names locally on your device only to match with already-registered SHONGI users. Your address book is never uploaded or stored on our servers."
                 )
             },
             confirmButton = {
@@ -372,12 +390,15 @@ fun PeopleDiscoverScreen(
 @Composable
 private fun UserDirectoryRow(
     user: UserProfile,
+    isLiked: Boolean,
+    onToggleLike: () -> Unit,
     onViewProfile: () -> Unit,
     onStartChat: () -> Unit,
 ) {
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
@@ -392,24 +413,50 @@ private fun UserDirectoryRow(
             UserAvatar(
                 photoUrl = user.photoUrl,
                 displayName = user.displayName,
-                size = 48.dp,
+                size = 50.dp,
                 isOnline = user.online
             )
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
+                val title = buildString {
+                    append(user.displayName)
+                    if (user.age != null && user.age in 18..120) append(", ${user.age}")
+                }
                 Text(
-                    text = user.displayName,
+                    text = title,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "@${user.username}",
+                    text = buildString {
+                        append("@${user.username}")
+                        if (user.city.isNotBlank()) append(" • ${user.city}")
+                    },
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+            IconButton(
+                onClick = onToggleLike,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(
+                        if (isLiked) MaterialTheme.colorScheme.errorContainer
+                        else MaterialTheme.colorScheme.surfaceVariant
+                    )
+                    .testTag("like_user_${user.uid}")
+            ) {
+                Icon(
+                    imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                    contentDescription = if (isLiked) "Unlike ${user.displayName}" else "Like ${user.displayName}",
+                    tint = if (isLiked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(modifier = Modifier.width(6.dp))
             IconButton(
                 onClick = onStartChat,
                 modifier = Modifier
@@ -905,7 +952,7 @@ fun GroupInfoScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun UserProfileViewScreen(
     userId: String,
@@ -915,8 +962,10 @@ fun UserProfileViewScreen(
     onOpenConversation: (String) -> Unit,
     onStartVoiceCall: (UserProfile) -> Unit = {},
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val privateSettings by mainViewModel.privateSettings.collectAsStateWithLifecycle()
+    val likedByMeUids by mainViewModel.likedByMeUids.collectAsStateWithLifecycle()
     val actionMessage by mainViewModel.actionMessage.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -926,6 +975,7 @@ fun UserProfileViewScreen(
 
     var showReportDialog by remember { mutableStateOf(false) }
     var isOpeningChat by remember { mutableStateOf(false) }
+    var zoomedImageUrl by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(actionMessage) {
         actionMessage?.let {
@@ -935,15 +985,32 @@ fun UserProfileViewScreen(
     }
 
     val isBlocked = privateSettings?.blockedUids?.contains(userId) == true
+    val isLiked = likedByMeUids.contains(userId)
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text("User Profile", fontWeight = FontWeight.Bold) },
+                title = { Text("Profile", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    profileState?.let { target ->
+                        if (target.uid != mainViewModel.currentUserId) {
+                            IconButton(
+                                onClick = { mainViewModel.toggleLikeUser(target) },
+                                modifier = Modifier.testTag("profile_view_like_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                                    contentDescription = if (isLiked) "Unlike" else "Like",
+                                    tint = if (isLiked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
                     }
                 }
             )
@@ -965,6 +1032,7 @@ fun UserProfileViewScreen(
                 modifier = Modifier
                     .widthIn(max = 560.dp)
                     .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
                     .padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -976,15 +1044,36 @@ fun UserProfileViewScreen(
                 )
                 Spacer(modifier = Modifier.height(16.dp))
                 Text(
-                    text = user.displayName,
+                    text = buildString {
+                        append(user.displayName)
+                        if (user.age != null && user.age in 18..120) append(", ${user.age}")
+                    },
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold
                 )
-                Text(
-                    text = "@${user.username}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "@${user.username}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (user.city.isNotBlank()) {
+                        Icon(
+                            imageVector = Icons.Rounded.LocationOn,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = user.city,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = ChatDateFormatter.formatLastSeen(user.online, user.lastSeen),
@@ -996,6 +1085,7 @@ fun UserProfileViewScreen(
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
@@ -1005,7 +1095,47 @@ fun UserProfileViewScreen(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(24.dp))
+                if (user.interests.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        user.interests.forEach { tag ->
+                            Surface(
+                                shape = CircleShape,
+                                color = WarmSandCard
+                            ) {
+                                Text(
+                                    text = tag,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = OliveAccentDeep,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                if (user.galleryPhotos.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(user.galleryPhotos) { url ->
+                            AnimatedChatImage(
+                                imageUrl = url,
+                                contentDescription = "${user.displayName} photo",
+                                modifier = Modifier
+                                    .size(110.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable { zoomedImageUrl = url }
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(22.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1105,6 +1235,18 @@ fun UserProfileViewScreen(
             onSubmit = { reason, details ->
                 mainViewModel.submitReport(userId, reason, details)
                 showReportDialog = false
+            }
+        )
+    }
+
+    val zoomUrl = zoomedImageUrl
+    if (zoomUrl != null) {
+        FullScreenImageDialog(
+            imageUrl = zoomUrl,
+            title = profileState?.displayName ?: "Photo",
+            onDismiss = { zoomedImageUrl = null },
+            onDownload = {
+                mainViewModel.downloadImage(context, zoomUrl, "shongi_${System.currentTimeMillis()}.jpg")
             }
         )
     }

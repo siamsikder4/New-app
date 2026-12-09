@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
@@ -59,8 +61,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -73,16 +73,21 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.model.Conversation
 import com.example.data.model.ConversationType
 import com.example.data.model.MessageType
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
+import com.example.data.model.UserStory
 import com.example.ui.components.ChatDateFormatter
 import com.example.ui.components.ErrorScreenState
 import com.example.ui.components.LoadingScreenState
 import com.example.ui.components.UserAvatar
+import com.example.ui.components.rememberCoilImageModel
+import com.example.ui.theme.OliveHeaderGreen
+import com.example.ui.theme.WarmButterGold
 import com.example.ui.viewmodel.ChatFilter
 import com.example.ui.viewmodel.MainViewModel
 import kotlinx.coroutines.launch
@@ -95,7 +100,7 @@ fun ChatsListScreen(
     onOpenConversation: (String) -> Unit,
     onOpenDiscover: () -> Unit,
     onCreateGroup: () -> Unit,
-    onOpenSettings: () -> Unit,
+    onOpenProfile: () -> Unit,
 ) {
     val context = LocalContext.current
     val conversationsState by viewModel.filteredConversations.collectAsStateWithLifecycle()
@@ -103,6 +108,7 @@ fun ChatsListScreen(
     val searchQuery by viewModel.chatSearchQuery.collectAsStateWithLifecycle()
     val selectedFilter by viewModel.selectedFilter.collectAsStateWithLifecycle()
     val activeStories by viewModel.activeStories.collectAsStateWithLifecycle()
+    val mutualMatchUids by viewModel.mutualMatchUids.collectAsStateWithLifecycle()
     val isPublishingStory by viewModel.isPublishingStory.collectAsStateWithLifecycle()
     val actionMessage by viewModel.actionMessage.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -122,11 +128,13 @@ fun ChatsListScreen(
         .filter { it.uid != currentUser.uid && it.online }
         .sortedBy { it.displayName }
 
-    val primaryGlow = MaterialTheme.colorScheme.primary
-    val secondaryGlow = MaterialTheme.colorScheme.secondary
+    val recentMatchProfiles = remember(mutualMatchUids, peerProfiles) {
+        mutualMatchUids.mapNotNull { peerProfiles[it] }
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
+        containerColor = OliveHeaderGreen,
         floatingActionButton = {
             FloatingActionButton(
                 onClick = onOpenDiscover,
@@ -142,39 +150,20 @@ fun ChatsListScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .drawBehind {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(primaryGlow.copy(alpha = 0.08f), Color.Transparent),
-                            center = Offset(size.width * 0.85f, size.height * 0.06f),
-                            radius = size.width * 0.7f
-                        ),
-                        radius = size.width * 0.7f,
-                        center = Offset(size.width * 0.85f, size.height * 0.06f)
-                    )
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(secondaryGlow.copy(alpha = 0.06f), Color.Transparent),
-                            center = Offset(size.width * 0.1f, size.height * 0.18f),
-                            radius = size.width * 0.55f
-                        ),
-                        radius = size.width * 0.55f,
-                        center = Offset(size.width * 0.1f, size.height * 0.18f)
-                    )
-                }
+                .background(OliveHeaderGreen)
                 .padding(innerPadding),
             contentAlignment = Alignment.TopCenter
         ) {
             Column(
                 modifier = Modifier
-                    .widthIn(max = 720.dp)
+                    .widthIn(max = 760.dp)
                     .fillMaxSize()
             ) {
-                // Header
+                // Olive Top Canvas matching reference design
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 8.dp),
+                        .padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -182,7 +171,7 @@ fun ChatsListScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .clip(RoundedCornerShape(24.dp))
-                            .clickable(onClick = onOpenSettings)
+                            .clickable(onClick = onOpenProfile)
                             .padding(end = 8.dp)
                     ) {
                         UserAvatar(
@@ -196,185 +185,196 @@ fun ChatsListScreen(
                             Text(
                                 text = "Chats",
                                 style = MaterialTheme.typography.headlineMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onBackground
+                                color = Color.White
                             )
                             Text(
                                 text = "@${currentUser.username}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = Color.White.copy(alpha = 0.8f)
                             )
                         }
                     }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = onCreateGroup,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("create_group_icon_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.GroupAdd,
-                                contentDescription = "Create group",
-                                tint = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
+                    IconButton(
+                        onClick = onCreateGroup,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("create_group_icon_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.GroupAdd,
+                            contentDescription = "Create group",
+                            tint = Color.White
+                        )
                     }
                 }
 
-                // Stories Strip (24h Photo & Text Statuses)
-                StoriesStripRow(
+                // Recent Matches & 24h Stories Portrait Strip inside Olive Header
+                OliveStoriesAndMatchesStrip(
                     stories = activeStories,
+                    recentMatches = recentMatchProfiles,
                     currentUser = currentUser,
                     peerProfiles = peerProfiles,
                     onAddStoryClick = { showCreateStoryDialog = true },
-                    onOpenAuthorStories = { authorUid -> viewingStoryAuthorUid = authorUid }
+                    onOpenAuthorStories = { authorUid -> viewingStoryAuthorUid = authorUid },
+                    onOpenMatchChat = { peer ->
+                        scope.launch {
+                            viewModel.openDirectChat(peer).onSuccess(onOpenConversation)
+                        }
+                    }
                 )
 
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
-                // Search Pill Bar
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = viewModel::updateChatSearchQuery,
-                    placeholder = {
-                        Text(
-                            "Search conversations...",
-                            style = MaterialTheme.typography.bodyMedium
+                // Cream Rounded Overlapping Sheet
+                Surface(
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                    color = MaterialTheme.colorScheme.background,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                ) {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        // Search Pill Bar
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = viewModel::updateChatSearchQuery,
+                            placeholder = {
+                                Text(
+                                    "Search conversations...",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { viewModel.updateChatSearchQuery("") }) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(24.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
+                                unfocusedBorderColor = MaterialTheme.colorScheme.surfaceVariant
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp)
+                                .testTag("chats_search_input")
                         )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { viewModel.updateChatSearchQuery("") }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+
+                        // Filter Chips
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ChatFilter.entries.forEach { filter ->
+                                val label = when (filter) {
+                                    ChatFilter.ALL -> "All"
+                                    ChatFilter.UNREAD -> "Unread"
+                                    ChatFilter.GROUPS -> "Groups"
+                                }
+                                FilterChip(
+                                    selected = selectedFilter == filter,
+                                    onClick = { viewModel.updateChatFilter(filter) },
+                                    label = { Text(label) },
+                                    shape = RoundedCornerShape(20.dp),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                )
                             }
                         }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(24.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                        focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
-                        unfocusedBorderColor = MaterialTheme.colorScheme.surfaceVariant
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
-                        .testTag("chats_search_input")
-                )
 
-                // Filter Chips
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ChatFilter.entries.forEach { filter ->
-                        val label = when (filter) {
-                            ChatFilter.ALL -> "All"
-                            ChatFilter.UNREAD -> "Unread"
-                            ChatFilter.GROUPS -> "Groups"
-                        }
-                        FilterChip(
-                            selected = selectedFilter == filter,
-                            onClick = { viewModel.updateChatFilter(filter) },
-                            label = { Text(label) },
-                            shape = RoundedCornerShape(20.dp),
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                            )
-                        )
-                    }
-                }
-
-                // Real-time online active contacts strip (only shown when real connected peers are online)
-                AnimatedVisibility(visible = onlinePeers.isNotEmpty()) {
-                    Column(modifier = Modifier.padding(bottom = 8.dp)) {
-                        Text(
-                            text = "ACTIVE NOW",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
-                        )
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 20.dp),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            items(onlinePeers, key = { it.uid }) { peer ->
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier
-                                        .width(62.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .clickable {
-                                            scope.launch {
-                                                viewModel.openDirectChat(peer)
-                                                    .onSuccess { convId -> onOpenConversation(convId) }
-                                                    .onFailure { err ->
-                                                        snackbarHostState.showSnackbar(
-                                                            err.localizedMessage ?: "Failed to open chat"
-                                                        )
-                                                    }
-                                            }
-                                        }
-                                        .padding(vertical = 4.dp)
+                        // Real-time Active Peers Strip (if any peers online)
+                        AnimatedVisibility(visible = onlinePeers.isNotEmpty()) {
+                            Column(modifier = Modifier.padding(bottom = 8.dp)) {
+                                Text(
+                                    text = "ACTIVE NOW",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                                )
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 20.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                                 ) {
-                                    UserAvatar(
-                                        photoUrl = peer.photoUrl,
-                                        displayName = peer.displayName,
-                                        size = 52.dp,
-                                        isOnline = true
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = peer.displayName.substringBefore(" "),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    items(onlinePeers, key = { it.uid }) { peer ->
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            modifier = Modifier
+                                                .width(60.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .clickable {
+                                                    scope.launch {
+                                                        viewModel.openDirectChat(peer)
+                                                            .onSuccess { convId -> onOpenConversation(convId) }
+                                                    }
+                                                }
+                                                .padding(vertical = 4.dp)
+                                        ) {
+                                            UserAvatar(
+                                                photoUrl = peer.photoUrl,
+                                                displayName = peer.displayName,
+                                                size = 48.dp,
+                                                isOnline = true
+                                            )
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text(
+                                                text = peer.displayName.substringBefore(" "),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
-                    }
-                }
 
-                // Conversations Body
-                when (val state = conversationsState) {
-                    is UiState.Loading -> LoadingScreenState("Syncing conversations...")
-                    is UiState.Error -> ErrorScreenState(state.message)
-                    is UiState.Success -> {
-                        if (state.data.isEmpty()) {
-                            EmptyChatsState(
-                                isFiltered = searchQuery.isNotBlank() || selectedFilter != ChatFilter.ALL,
-                                onFindUsers = onOpenDiscover
-                            )
-                        } else {
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                items(state.data, key = { it.id }) { conversation ->
-                                    val peer = conversation.peerUid(currentUser.uid)?.let { peerProfiles[it] }
-                                    ConversationRowCard(
-                                        conversation = conversation,
-                                        currentUserId = currentUser.uid,
-                                        peer = peer,
-                                        onClick = { onOpenConversation(conversation.id) },
-                                        modifier = Modifier.animateItem()
+                        // Conversations List
+                        when (val state = conversationsState) {
+                            is UiState.Loading -> LoadingScreenState("Syncing conversations...")
+                            is UiState.Error -> ErrorScreenState(state.message)
+                            is UiState.Success -> {
+                                if (state.data.isEmpty()) {
+                                    EmptyChatsState(
+                                        isFiltered = searchQuery.isNotBlank() || selectedFilter != ChatFilter.ALL,
+                                        onFindUsers = onOpenDiscover
                                     )
+                                } else {
+                                    LazyColumn(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        items(state.data, key = { it.id }) { conversation ->
+                                            val peer = conversation.peerUid(currentUser.uid)?.let { peerProfiles[it] }
+                                            ConversationRowCard(
+                                                conversation = conversation,
+                                                currentUserId = currentUser.uid,
+                                                peer = peer,
+                                                onClick = { onOpenConversation(conversation.id) },
+                                                modifier = Modifier.animateItem()
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -424,6 +424,215 @@ fun ChatsListScreen(
 }
 
 @Composable
+private fun OliveStoriesAndMatchesStrip(
+    stories: List<UserStory>,
+    recentMatches: List<UserProfile>,
+    currentUser: UserProfile,
+    peerProfiles: Map<String, UserProfile>,
+    onAddStoryClick: () -> Unit,
+    onOpenAuthorStories: (authorUid: String) -> Unit,
+    onOpenMatchChat: (UserProfile) -> Unit,
+) {
+    val myStories = remember(stories, currentUser.uid) {
+        stories.filter { it.authorUid == currentUser.uid }
+    }
+    val storyAuthors = remember(stories, currentUser.uid, peerProfiles) {
+        stories
+            .filter { it.authorUid != currentUser.uid }
+            .groupBy { it.authorUid }
+            .map { (uid, list) ->
+                val profile = peerProfiles[uid]
+                val latest = list.lastOrNull()
+                Triple(
+                    uid,
+                    profile?.displayName?.ifBlank { latest?.authorName } ?: latest?.authorName ?: "Member",
+                    (profile?.photoUrl ?: latest?.authorPhotoUrl) to list.any { !it.hasViewed(currentUser.uid) }
+                )
+            }
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = if (recentMatches.isNotEmpty() || storyAuthors.isNotEmpty()) "Recent Stories & Matches" else "Stories",
+            style = MaterialTheme.typography.labelLarge,
+            color = Color.White.copy(alpha = 0.9f),
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Your Story Card (Rounded Square matching mockup)
+            item(key = "your_story_card") {
+                val hasMine = myStories.isNotEmpty()
+                val model = rememberCoilImageModel(currentUser.photoUrl)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .width(68.dp)
+                        .clickable {
+                            if (hasMine) onOpenAuthorStories(currentUser.uid) else onAddStoryClick()
+                        }
+                        .testTag("your_story_button")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(66.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .border(
+                                width = if (hasMine) 2.5.dp else 1.2.dp,
+                                color = if (hasMine) WarmButterGold else Color.White.copy(alpha = 0.45f),
+                                shape = RoundedCornerShape(18.dp)
+                            )
+                            .background(Color.White.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (!currentUser.photoUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = model,
+                                contentDescription = "Your story",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Text(
+                                text = currentUser.displayName.take(2).uppercase(),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(4.dp)
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(WarmButterGold)
+                                .clickable(onClick = onAddStoryClick),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Add story",
+                                tint = Color(0xFF4B5C36),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = if (hasMine) "Your Story" else "Add Story",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Peer Stories
+            items(storyAuthors, key = { "story_${it.first}" }) { (uid, name, photoAndUnseen) ->
+                val (photoUrl, hasUnseen) = photoAndUnseen
+                val model = rememberCoilImageModel(photoUrl)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .width(68.dp)
+                        .clickable { onOpenAuthorStories(uid) }
+                        .testTag("story_avatar_$uid")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(66.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .border(
+                                width = if (hasUnseen) 2.5.dp else 1.2.dp,
+                                color = if (hasUnseen) WarmButterGold else Color.White.copy(alpha = 0.45f),
+                                shape = RoundedCornerShape(18.dp)
+                            )
+                            .background(Color.White.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (!photoUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = model,
+                                contentDescription = name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Text(
+                                text = name.take(2).uppercase(),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = name.substringBefore(" "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        fontWeight = if (hasUnseen) FontWeight.Bold else FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Real Mutual Matches not already shown in storyAuthors
+            val storyUidsSet = storyAuthors.map { it.first }.toSet()
+            val extraMatches = recentMatches.filter { !storyUidsSet.contains(it.uid) }
+            items(extraMatches, key = { "recent_match_${it.uid}" }) { matchPeer ->
+                val model = rememberCoilImageModel(matchPeer.photoUrl)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .width(68.dp)
+                        .clickable { onOpenMatchChat(matchPeer) }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(66.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .border(1.5.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(18.dp))
+                            .background(Color.White.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (!matchPeer.photoUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = model,
+                                contentDescription = matchPeer.displayName,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Text(
+                                text = matchPeer.displayName.take(2).uppercase(),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = matchPeer.displayName.substringBefore(" "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ConversationRowCard(
     conversation: Conversation,
     currentUserId: String,
@@ -451,13 +660,13 @@ private fun ConversationRowCard(
             color = if (unread > 0) {
                 MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
             } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
             }
         ),
         color = if (unread > 0) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.32f)
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
         } else {
-            MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
+            MaterialTheme.colorScheme.surface
         },
         modifier = modifier
             .fillMaxWidth()
@@ -591,11 +800,11 @@ private fun EmptyChatsState(
             painter = painterResource(id = R.drawable.img_chat_welcome_1796723262591),
             contentDescription = "Empty conversations illustration",
             modifier = Modifier
-                .size(170.dp)
+                .size(164.dp)
                 .clip(RoundedCornerShape(28.dp)),
             contentScale = ContentScale.Crop
         )
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(18.dp))
         Text(
             text = if (isFiltered) "No matching chats" else stringResource(R.string.empty_chats_title),
             style = MaterialTheme.typography.titleLarge,
@@ -614,7 +823,7 @@ private fun EmptyChatsState(
             textAlign = TextAlign.Center
         )
         if (!isFiltered) {
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(18.dp))
             Button(
                 onClick = onFindUsers,
                 shape = RoundedCornerShape(16.dp),

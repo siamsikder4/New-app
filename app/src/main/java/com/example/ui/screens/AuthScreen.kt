@@ -174,7 +174,7 @@ fun AuthScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.ChatBubble,
-                                    contentDescription = "SiamChat logo",
+                                    contentDescription = "SHONGI logo",
                                     tint = MaterialTheme.colorScheme.onPrimary,
                                     modifier = Modifier.size(21.dp)
                                 )
@@ -238,7 +238,7 @@ fun AuthScreen(
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Image(
                                     painter = painterResource(id = R.drawable.img_chat_welcome_1796723262591),
-                                    contentDescription = "SiamChat messaging illustration",
+                                    contentDescription = "SHONGI messaging illustration",
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(210.dp)

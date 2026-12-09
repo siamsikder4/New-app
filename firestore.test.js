@@ -564,4 +564,86 @@ test("Voice & Video calls and live audio frames enforce participant isolation", 
   );
 });
 
+test("Social Feed posts and comments enforce author ownership and bounded lists", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const t1 = pastDate(5000);
+
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("post_1").set({
+      authorUid: ALICE_UID,
+      authorName: "Alice",
+      authorUsername: "alice_dev",
+      category: "Travel",
+      text: "Morning coffee by the hills.",
+      photoUrls: ["data:image/jpeg;base64," + "A".repeat(256)],
+      likedBy: [],
+      commentCount: 0,
+      createdAt: t1,
+      updatedAt: t1,
+    })
+  );
+
+  await assertSucceeds(bobDb.collection("posts").limit(40).get());
+  await assertFails(bobDb.collection("posts").get());
+
+  // Bob likes Alice's post and comments
+  await assertSucceeds(
+    bobDb.collection("posts").doc("post_1").update({
+      likedBy: [BOB_UID],
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("posts").doc("post_1").collection("comments").doc("c_1").set({
+      authorUid: BOB_UID,
+      authorName: "Bob",
+      text: "Great shot!",
+      createdAt: pastDate(1500),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("posts").doc("post_1").update({
+      commentCount: 1,
+      updatedAt: pastDate(1400),
+    })
+  );
+
+  // Bob cannot delete Alice's post
+  await assertFails(bobDb.collection("posts").doc("post_1").delete());
+  await assertSucceeds(aliceDb.collection("posts").doc("post_1").delete());
+});
+
+test("Profile Likes enforce deterministic IDs and participant isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const likeId = `${ALICE_UID}__${BOB_UID}`;
+  const t1 = pastDate(3000);
+
+  await assertSucceeds(
+    aliceDb.collection("likes").doc(likeId).set({
+      fromUid: ALICE_UID,
+      toUid: BOB_UID,
+      participantUids: [ALICE_UID, BOB_UID],
+      fromName: "Alice",
+      fromUsername: "alice_dev",
+      toName: "Bob",
+      toUsername: "bob_dev",
+      createdAt: t1,
+    })
+  );
+
+  // Bob can read likes involving him
+  await assertSucceeds(
+    bobDb.collection("likes").where("participantUids", "array-contains", BOB_UID).get()
+  );
+
+  // Charlie cannot read or delete Alice->Bob like
+  await assertFails(charlieDb.collection("likes").doc(likeId).get());
+  await assertFails(bobDb.collection("likes").doc(likeId).delete());
+  await assertSucceeds(aliceDb.collection("likes").doc(likeId).delete());
+});
+
+
 

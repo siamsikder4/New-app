@@ -47,6 +47,7 @@ sealed interface UploadState {
 enum class MediaCategory(val maxBytes: Long, val folderName: String) {
     AVATAR(20L * 1024L * 1024L, "avatars"),
     GROUP_AVATAR(20L * 1024L * 1024L, "groups"),
+    GALLERY(20L * 1024L * 1024L, "gallery"),
     IMAGE(20L * 1024L * 1024L, "images"),
     VIDEO(15L * 1024L * 1024L, "videos"),
     DOCUMENT(10L * 1024L * 1024L, "documents"),
@@ -128,15 +129,18 @@ class StorageRepository {
 
         emit(UploadState.Progress(fraction = 0.08f, fileName = info.name))
 
-        if (category == MediaCategory.AVATAR || category == MediaCategory.GROUP_AVATAR || category == MediaCategory.IMAGE) {
-            val isAvatar = category != MediaCategory.IMAGE
+        if (category == MediaCategory.AVATAR || category == MediaCategory.GROUP_AVATAR || category == MediaCategory.GALLERY || category == MediaCategory.IMAGE) {
+            val isAvatar = category == MediaCategory.AVATAR || category == MediaCategory.GROUP_AVATAR
+            val isGallery = category == MediaCategory.GALLERY
             val maxDim = when {
                 isAvatar -> 320
+                isGallery -> 640
                 highQualityImages -> 1280
                 else -> 960
             }
             val targetMaxBytes = when {
                 isAvatar -> 35 * 1024
+                isGallery -> 85 * 1024
                 highQualityImages -> 340 * 1024
                 else -> 185 * 1024
             }

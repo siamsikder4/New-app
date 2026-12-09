@@ -2,36 +2,41 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Brand Electric Cobalt Palette (inspired by modern minimal mobile chat UI)
-val BrandBlue = Color(0xFF155EEF)
-val BrandBlueDark = Color(0xFF528BFF)
-val BrandBluePressed = Color(0xFF004EEB)
-val BrandBlueContainerLight = Color(0xFFEFF4FF)
-val BrandBlueContainerDark = Color(0xFF13254B)
+// SHONGI Editorial Olive Sage & Warm Cream Palette
+val BrandBlue = Color(0xFF6B8051)              // Sage Olive Primary
+val BrandBlueDark = Color(0xFF96AE77)          // Luminous Sage Dark Mode
+val BrandBluePressed = Color(0xFF4B5C36)       // Deep Olive Ink
+val BrandBlueContainerLight = Color(0xFFF3ECD2) // Warm Butter Cream Container
+val BrandBlueContainerDark = Color(0xFF28311F)
 
-val AccentCyan = Color(0xFF06AED4)
-val OnlineEmerald = Color(0xFF12B76A)
-val AwayAmber = Color(0xFFF79009)
-val DestructiveRed = Color(0xFFF04438)
-val DestructiveContainerLight = Color(0xFFFEF3F2)
-val DestructiveContainerDark = Color(0xFF3E1818)
+val OliveHeaderGreen = Color(0xFF798E5E)
+val OliveAccentDeep = Color(0xFF53653D)
+val WarmSandCard = Color(0xFFF6EED4)
+val WarmButterGold = Color(0xFFE7D996)
 
-// Light Theme Surfaces
-val LightBackground = Color(0xFFF8FAFC)
+val AccentCyan = Color(0xFF8C9F6E)             // Soft Moss Secondary
+val OnlineEmerald = Color(0xFF22A06B)
+val AwayAmber = Color(0xFFD99B26)
+val DestructiveRed = Color(0xFFD94336)
+val DestructiveContainerLight = Color(0xFFFDF0EE)
+val DestructiveContainerDark = Color(0xFF3E1918)
+
+// Light Theme Surfaces (Warm Cream / Ivory)
+val LightBackground = Color(0xFFFAF8F2)
 val LightSurface = Color(0xFFFFFFFF)
-val LightSurfaceVariant = Color(0xFFF1F5F9)
-val LightOutline = Color(0xFFE2E8F0)
-val LightTextPrimary = Color(0xFF0F172A)
-val LightTextSecondary = Color(0xFF64748B)
+val LightSurfaceVariant = Color(0xFFF3EFE4)
+val LightOutline = Color(0xFFE5DFCE)
+val LightTextPrimary = Color(0xFF171A12)
+val LightTextSecondary = Color(0xFF676D5E)
 val IncomingBubbleLight = Color(0xFFFFFFFF)
-val OutgoingBubbleLight = Color(0xFF155EEF)
+val OutgoingBubbleLight = Color(0xFF6B8051)
 
-// Dark Theme Surfaces
-val DarkBackground = Color(0xFF0B1120)
-val DarkSurface = Color(0xFF111827)
-val DarkSurfaceVariant = Color(0xFF1E293B)
-val DarkOutline = Color(0xFF334155)
-val DarkTextPrimary = Color(0xFFF8FAFC)
-val DarkTextSecondary = Color(0xFF94A3B8)
-val IncomingBubbleDark = Color(0xFF1E293B)
-val OutgoingBubbleDark = Color(0xFF2563EB)
+// Dark Theme Surfaces (Warm Charcoal Olive)
+val DarkBackground = Color(0xFF121410)
+val DarkSurface = Color(0xFF1A1D16)
+val DarkSurfaceVariant = Color(0xFF252A20)
+val DarkOutline = Color(0xFF383F30)
+val DarkTextPrimary = Color(0xFFF5F3EC)
+val DarkTextSecondary = Color(0xFFA7AD9C)
+val IncomingBubbleDark = Color(0xFF252A20)
+val OutgoingBubbleDark = Color(0xFF6E8354)

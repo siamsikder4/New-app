@@ -46,11 +46,26 @@ data class UserProfile(
     val displayName: String = "",
     val bio: String = "",
     val photoUrl: String? = null,
+    val city: String = "",
+    val age: Int? = null,
+    val interests: List<String> = emptyList(),
+    val galleryPhotos: List<String> = emptyList(),
     val online: Boolean = false,
     @ServerTimestamp val lastSeen: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
-)
+) {
+    fun completionPercent(): Int {
+        var score = 20 // Signed in + username
+        if (displayName.isNotBlank()) score += 15
+        if (!photoUrl.isNullOrBlank()) score += 20
+        if (bio.isNotBlank()) score += 15
+        if (city.isNotBlank() || age != null) score += 10
+        if (interests.isNotEmpty()) score += 10
+        if (galleryPhotos.isNotEmpty()) score += 10
+        return score.coerceIn(0, 100)
+    }
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -248,4 +263,50 @@ data class CallAudioFrame(
     val data: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
 )
+
+@Keep
+@IgnoreExtraProperties
+data class FeedPost(
+    @DocumentId val id: String = "",
+    val authorUid: String = "",
+    val authorName: String = "",
+    val authorUsername: String = "",
+    val authorPhotoUrl: String? = null,
+    val authorAge: Int? = null,
+    val category: String = "Life",
+    val text: String = "",
+    val photoUrls: List<String> = emptyList(),
+    val likedBy: List<String> = emptyList(),
+    val commentCount: Int = 0,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PostComment(
+    @DocumentId val id: String = "",
+    val authorUid: String = "",
+    val authorName: String = "",
+    val authorPhotoUrl: String? = null,
+    val text: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class UserLike(
+    @DocumentId val id: String = "",
+    val fromUid: String = "",
+    val toUid: String = "",
+    val participantUids: List<String> = emptyList(),
+    val fromName: String = "",
+    val fromUsername: String = "",
+    val fromPhotoUrl: String? = null,
+    val toName: String = "",
+    val toUsername: String = "",
+    val toPhotoUrl: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+)
+
 

@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">SiamChat</string>
+    <string name="app_name">SHONGI</string>
     <string name="notification_channel_direct_id">siamchat_direct_messages</string>
     <string name="notification_channel_direct_name">Direct Messages</string>
     <string name="notification_channel_group_id">siamchat_group_messages</string>
@@ -9,7 +9,7 @@
     <string name="sign_in_with_google">Continue with Google</string>
     <string name="sign_out">Sign out</string>
     <string name="empty_chats_title">No conversations yet</string>
-    <string name="empty_chats_subtitle">Search registered SiamChat users or create a group to start messaging in real time.</string>
-    <string name="empty_search_title">Find people on SiamChat</string>
-    <string name="empty_search_subtitle">Search by unique @username to message real registered accounts.</string>
+    <string name="empty_chats_subtitle">Discover registered SHONGI members, share posts, or start a group chat in real time.</string>
+    <string name="empty_search_title">Find people on SHONGI</string>
+    <string name="empty_search_subtitle">Search by @username or browse profiles to connect and chat.</string>
 </resources>

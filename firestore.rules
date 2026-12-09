@@ -48,6 +48,10 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt) &&
              (!('bio' in data) || (data.bio is string && data.bio.size() <= 200)) &&
              (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 200000)) &&
+             (!('city' in data) || (data.city is string && data.city.size() <= 60)) &&
+             (!('age' in data) || (data.age is int && data.age >= 18 && data.age <= 120)) &&
+             (!('interests' in data) || (data.interests is list && data.interests.size() <= 12 && (data.interests.size() == 0 || data.interests[0] is string))) &&
+             (!('galleryPhotos' in data) || (data.galleryPhotos is list && data.galleryPhotos.size() <= 6 && (data.galleryPhotos.size() == 0 || data.galleryPhotos[0] is string))) &&
              (!('lastSeen' in data) || isValidTimestamp(data.lastSeen));
     }
 
@@ -172,6 +176,46 @@ service cloud.firestore {
              isValidTimestamp(data.createdAt);
     }
 
+    function isValidFeedPost(data) {
+      return data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+             data.authorUsername is string && data.authorUsername.size() >= 1 && data.authorUsername.size() <= 24 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 30 &&
+             data.text is string && data.text.size() <= 1000 &&
+             data.photoUrls is list && data.photoUrls.size() <= 4 &&
+             (data.photoUrls.size() == 0 || data.photoUrls[0] is string) &&
+             data.likedBy is list && data.likedBy.size() <= 500 &&
+             (data.likedBy.size() == 0 || data.likedBy[0] is string) &&
+             data.commentCount is int && data.commentCount >= 0 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt) &&
+             (!('authorPhotoUrl' in data) || (data.authorPhotoUrl is string && data.authorPhotoUrl.size() <= 200000)) &&
+             (!('authorAge' in data) || (data.authorAge is int && data.authorAge >= 18 && data.authorAge <= 120));
+    }
+
+    function isValidPostComment(data) {
+      return data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 400 &&
+             isValidTimestamp(data.createdAt) &&
+             (!('authorPhotoUrl' in data) || (data.authorPhotoUrl is string && data.authorPhotoUrl.size() <= 200000));
+    }
+
+    function isValidUserLike(data) {
+      return data.fromUid is string && data.fromUid.size() >= 1 && data.fromUid.size() <= 128 &&
+             data.toUid is string && data.toUid.size() >= 1 && data.toUid.size() <= 128 &&
+             data.fromUid != data.toUid &&
+             data.participantUids is list && data.participantUids.size() == 2 &&
+             data.participantUids[0] is string && data.participantUids[1] is string &&
+             data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 80 &&
+             data.toName is string && data.toName.size() >= 1 && data.toName.size() <= 80 &&
+             isValidTimestamp(data.createdAt) &&
+             (!('fromUsername' in data) || (data.fromUsername is string && data.fromUsername.size() <= 24)) &&
+             (!('toUsername' in data) || (data.toUsername is string && data.toUsername.size() <= 24)) &&
+             (!('fromPhotoUrl' in data) || (data.fromPhotoUrl is string && data.fromPhotoUrl.size() <= 200000)) &&
+             (!('toPhotoUrl' in data) || (data.toPhotoUrl is string && data.toPhotoUrl.size() <= 200000));
+    }
+
     // --- COLLECTIONS ---
 
     // Public directory profile (no PII: email/tokens/blockedUids live in private subcollection)
@@ -183,7 +227,7 @@ service cloud.firestore {
                        isValidId(userId) &&
                        incoming().uid == request.auth.uid &&
                        incoming().keys().hasAll(['uid', 'username', 'usernameLower', 'displayName', 'online', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['uid', 'username', 'usernameLower', 'displayName', 'bio', 'photoUrl', 'online', 'lastSeen', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'username', 'usernameLower', 'displayName', 'bio', 'photoUrl', 'city', 'age', 'interests', 'galleryPhotos', 'online', 'lastSeen', 'createdAt', 'updatedAt']) &&
                        isValidUserProfile(incoming());
 
       allow update: if isOwner(userId) &&
@@ -191,7 +235,7 @@ service cloud.firestore {
                        isValidUserProfile(incoming()) &&
                        incoming().uid == existing().uid &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['username', 'usernameLower', 'displayName', 'bio', 'photoUrl', 'online', 'lastSeen', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['username', 'usernameLower', 'displayName', 'bio', 'photoUrl', 'city', 'age', 'interests', 'galleryPhotos', 'online', 'lastSeen', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidId(userId);
 
@@ -442,6 +486,72 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if isSignedIn() && isValidId(callId) && isValidId(frameId) && request.auth.uid in existing().participantUids;
       }
+    }
+
+    // Social Feed Posts & Comments
+    match /posts/{postId} {
+      allow get: if isSignedIn() && isValidId(postId);
+      allow list: if isSignedIn() && request.query.limit <= 40;
+
+      allow create: if isSignedIn() &&
+                       isValidId(postId) &&
+                       incoming().keys().hasAll(['authorUid', 'authorName', 'authorUsername', 'category', 'text', 'photoUrls', 'likedBy', 'commentCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['authorUid', 'authorName', 'authorUsername', 'authorPhotoUrl', 'authorAge', 'category', 'text', 'photoUrls', 'likedBy', 'commentCount', 'createdAt', 'updatedAt']) &&
+                       isValidFeedPost(incoming()) &&
+                       incoming().authorUid == request.auth.uid &&
+                       incoming().likedBy.size() == 0 &&
+                       incoming().commentCount == 0 &&
+                       (incoming().text.size() >= 1 || incoming().photoUrls.size() >= 1);
+
+      allow update: if isSignedIn() &&
+                       isValidId(postId) &&
+                       isValidFeedPost(incoming()) &&
+                       incoming().authorUid == existing().authorUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (request.auth.uid == existing().authorUid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['text', 'category', 'updatedAt'])) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['likedBy', 'updatedAt']) ||
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['commentCount', 'updatedAt']) &&
+                          incoming().commentCount == existing().commentCount + 1)
+                       );
+
+      allow delete: if isSignedIn() && isValidId(postId) && existing().authorUid == request.auth.uid;
+
+      match /comments/{commentId} {
+        allow get: if isSignedIn() && isValidId(postId) && isValidId(commentId);
+        allow list: if isSignedIn() && request.query.limit <= 50;
+
+        allow create: if isSignedIn() &&
+                         isValidId(postId) &&
+                         isValidId(commentId) &&
+                         incoming().keys().hasAll(['authorUid', 'authorName', 'text', 'createdAt']) &&
+                         incoming().keys().hasOnly(['authorUid', 'authorName', 'authorPhotoUrl', 'text', 'createdAt']) &&
+                         isValidPostComment(incoming()) &&
+                         incoming().authorUid == request.auth.uid;
+
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(postId) && isValidId(commentId) && existing().authorUid == request.auth.uid;
+      }
+    }
+
+    // Profile Likes & Mutual Matches
+    match /likes/{likeId} {
+      allow get: if isSignedIn() && isValidId(likeId) && (resource == null || request.auth.uid in existing().participantUids);
+      allow list: if isSignedIn() && request.auth.uid in existing().participantUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(likeId) &&
+                       incoming().keys().hasAll(['fromUid', 'toUid', 'participantUids', 'fromName', 'toName', 'createdAt']) &&
+                       incoming().keys().hasOnly(['fromUid', 'toUid', 'participantUids', 'fromName', 'fromUsername', 'fromPhotoUrl', 'toName', 'toUsername', 'toPhotoUrl', 'createdAt']) &&
+                       isValidUserLike(incoming()) &&
+                       incoming().fromUid == request.auth.uid &&
+                       likeId == (request.auth.uid + '__' + incoming().toUid) &&
+                       request.auth.uid in incoming().participantUids &&
+                       incoming().toUid in incoming().participantUids;
+
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(likeId) && existing().fromUid == request.auth.uid;
     }
   }
 }

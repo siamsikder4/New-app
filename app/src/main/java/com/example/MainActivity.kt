@@ -11,6 +11,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,27 +38,31 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.PeopleOutline
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.People
-import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -61,8 +72,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
@@ -86,6 +100,7 @@ import com.example.data.preferences.ThemePreferencesRepository
 import com.example.data.repository.AuthRepository
 import com.example.data.repository.CallRepository
 import com.example.data.repository.ChatRepository
+import com.example.data.repository.SocialRepository
 import com.example.data.repository.StorageRepository
 import com.example.data.repository.StoryRepository
 import com.example.media.VoiceCallEngine
@@ -97,23 +112,31 @@ import com.example.ui.components.LoadingScreenState
 import com.example.ui.navigation.ChatDetailRoute
 import com.example.ui.navigation.ChatsHomeRoute
 import com.example.ui.navigation.CreateGroupRoute
+import com.example.ui.navigation.EditProfileRoute
+import com.example.ui.navigation.FeedTabRoute
 import com.example.ui.navigation.GroupInfoRoute
+import com.example.ui.navigation.LikesTabRoute
 import com.example.ui.navigation.PeopleDiscoverRoute
-import com.example.ui.navigation.ProfileSettingsRoute
+import com.example.ui.navigation.ProfileTabRoute
+import com.example.ui.navigation.SettingsRoute
 import com.example.ui.navigation.UserProfileViewRoute
 import com.example.ui.screens.ActiveCallScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ChatDetailScreen
 import com.example.ui.screens.ChatsListScreen
 import com.example.ui.screens.CreateGroupScreen
+import com.example.ui.screens.EditProfileTabbedScreen
+import com.example.ui.screens.FeedScreen
 import com.example.ui.screens.GroupInfoScreen
 import com.example.ui.screens.IncomingCallBannerOverlay
+import com.example.ui.screens.LikesScreen
 import com.example.ui.screens.PeopleDiscoverScreen
+import com.example.ui.screens.ProfileDashboardScreen
 import com.example.ui.screens.ProfileSetupScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.ShongiSplashScreen
 import com.example.ui.screens.UserProfileViewScreen
 import com.example.ui.theme.SiamChatTheme
-import com.example.ui.theme.ThemeMode
 import com.example.ui.viewmodel.ChatDetailViewModel
 import com.example.ui.viewmodel.MainViewModel
 import com.google.firebase.Firebase
@@ -137,18 +160,31 @@ class MainActivity : ComponentActivity() {
             val context = LocalContext.current
             val themeRepo = remember { ThemePreferencesRepository(applicationContext) }
             val appPrefs by themeRepo.preferences.collectAsStateWithLifecycle(initialValue = AppPreferences())
+            var showSplash by remember { mutableStateOf(true) }
 
             SiamChatTheme(themeMode = appPrefs.themeMode) {
-                val firebaseReady = remember { ensureFirebaseInitialized(context) }
-                if (!firebaseReady) {
-                    FirebaseConfigMissingScreen()
-                } else {
-                    AppNavigation(
-                        appPrefs = appPrefs,
-                        preferencesRepository = themeRepo,
-                        pendingConversationId = deepLinkConversationId,
-                        onConsumedPendingConversation = { deepLinkConversationId = null }
-                    )
+                Crossfade(
+                    targetState = showSplash,
+                    animationSpec = tween(durationMillis = 420),
+                    label = "shongi_splash_crossfade"
+                ) { displayingSplash ->
+                    if (displayingSplash) {
+                        ShongiSplashScreen(
+                            onFinished = { showSplash = false }
+                        )
+                    } else {
+                        val firebaseReady = remember { ensureFirebaseInitialized(context) }
+                        if (!firebaseReady) {
+                            FirebaseConfigMissingScreen()
+                        } else {
+                            AppNavigation(
+                                appPrefs = appPrefs,
+                                preferencesRepository = themeRepo,
+                                pendingConversationId = deepLinkConversationId,
+                                onConsumedPendingConversation = { deepLinkConversationId = null }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -246,27 +282,32 @@ fun AppNavigation(
     }
 
     val user = currentUser
-    if (user == null) {
-        AuthScreen(
-            onAuthSuccess = { currentUser = auth.currentUser }
-        )
-    } else {
-        val uid = user.uid
-        key(uid) {
-            AuthenticatedSiamChatApp(
-                currentUserId = uid,
-                appPrefs = appPrefs,
-                preferencesRepository = preferencesRepository,
-                pendingConversationId = pendingConversationId,
-                onConsumedPendingConversation = onConsumedPendingConversation,
-                onSignedOut = { currentUser = auth.currentUser }
+    Crossfade(
+        targetState = user?.uid,
+        animationSpec = tween(durationMillis = 320),
+        label = "auth_root_crossfade"
+    ) { uid ->
+        if (uid == null) {
+            AuthScreen(
+                onAuthSuccess = { currentUser = auth.currentUser }
             )
+        } else {
+            key(uid) {
+                AuthenticatedShongiApp(
+                    currentUserId = uid,
+                    appPrefs = appPrefs,
+                    preferencesRepository = preferencesRepository,
+                    pendingConversationId = pendingConversationId,
+                    onConsumedPendingConversation = onConsumedPendingConversation,
+                    onSignedOut = { currentUser = auth.currentUser }
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun AuthenticatedSiamChatApp(
+private fun AuthenticatedShongiApp(
     currentUserId: String,
     appPrefs: AppPreferences,
     preferencesRepository: ThemePreferencesRepository,
@@ -296,6 +337,7 @@ private fun AuthenticatedSiamChatApp(
                     preferencesRepository = ThemePreferencesRepository(app.applicationContext),
                     storyRepository = StoryRepository(db),
                     callRepository = CallRepository(db),
+                    socialRepository = SocialRepository(db),
                 )
             }
         }
@@ -364,11 +406,14 @@ private fun AuthenticatedSiamChatApp(
 
     val profileState by mainViewModel.currentUserProfile.collectAsStateWithLifecycle()
     val incomingCalls by mainViewModel.incomingCalls.collectAsStateWithLifecycle()
+    val userLikes by mainViewModel.userLikes.collectAsStateWithLifecycle()
+    val likesReceivedCount = remember(userLikes, currentUserId) {
+        userLikes.count { it.toUid == currentUserId }
+    }
     var activeCallId by remember { mutableStateOf<String?>(null) }
-    var showEditProfile by remember { mutableStateOf(false) }
 
     when (val state = profileState) {
-        is UiState.Loading -> LoadingScreenState("Loading SiamChat profile...")
+        is UiState.Loading -> LoadingScreenState("Loading SHONGI profile...")
         is UiState.Error -> ErrorScreenState(state.message)
         is UiState.Success -> {
             val profile = state.data
@@ -379,14 +424,6 @@ private fun AuthenticatedSiamChatApp(
                     isOnboarding = true,
                     onSaved = {},
                     onSignOutClick = performSignOut
-                )
-            } else if (showEditProfile) {
-                ProfileSetupScreen(
-                    viewModel = mainViewModel,
-                    existingProfile = profile,
-                    isOnboarding = false,
-                    onSaved = { showEditProfile = false },
-                    onBack = { showEditProfile = false }
                 )
             } else {
                 val navController = rememberNavController()
@@ -412,10 +449,19 @@ private fun AuthenticatedSiamChatApp(
                 }
 
                 val isTopLevelTab = currentDestination?.let { dest ->
-                    dest.hasRoute<ChatsHomeRoute>() ||
-                        dest.hasRoute<PeopleDiscoverRoute>() ||
-                        dest.hasRoute<ProfileSettingsRoute>()
+                    dest.hasRoute<PeopleDiscoverRoute>() ||
+                        dest.hasRoute<FeedTabRoute>() ||
+                        dest.hasRoute<LikesTabRoute>() ||
+                        dest.hasRoute<ChatsHomeRoute>() ||
+                        dest.hasRoute<ProfileTabRoute>()
                 } ?: true
+
+                val navigateTopTab: (Any) -> Unit = { targetRoute ->
+                    navController.navigate(targetRoute) {
+                        popUpTo(ChatsHomeRoute) { inclusive = false }
+                        launchSingleTop = true
+                    }
+                }
 
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val useNavRail = maxWidth >= 600.dp
@@ -423,54 +469,88 @@ private fun AuthenticatedSiamChatApp(
                     Scaffold(
                         bottomBar = {
                             if (isTopLevelTab && !useNavRail) {
-                                NavigationBar {
+                                NavigationBar(
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    tonalElevation = 2.dp
+                                ) {
+                                    val navColors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                                    )
+                                    val isHome = currentDestination?.hasRoute<PeopleDiscoverRoute>() == true
+                                    val isFeed = currentDestination?.hasRoute<FeedTabRoute>() == true
+                                    val isLikes = currentDestination?.hasRoute<LikesTabRoute>() == true
+                                    val isChats = currentDestination?.hasRoute<ChatsHomeRoute>() == true
+                                    val isProfile = currentDestination?.hasRoute<ProfileTabRoute>() == true
+
                                     NavigationBarItem(
-                                        selected = currentDestination?.hasRoute<ChatsHomeRoute>() == true,
-                                        onClick = {
-                                            navController.navigate(ChatsHomeRoute) {
-                                                popUpTo(ChatsHomeRoute) { inclusive = false }
-                                                launchSingleTop = true
-                                            }
-                                        },
+                                        selected = isHome,
+                                        onClick = { navigateTopTab(PeopleDiscoverRoute) },
+                                        colors = navColors,
                                         icon = {
                                             Icon(
-                                                if (currentDestination?.hasRoute<ChatsHomeRoute>() == true) Icons.Rounded.ChatBubble else Icons.Outlined.ChatBubbleOutline,
+                                                if (isHome) Icons.Rounded.Home else Icons.Outlined.Home,
+                                                contentDescription = "Home"
+                                            )
+                                        },
+                                        label = { Text("Home") }
+                                    )
+                                    NavigationBarItem(
+                                        selected = isFeed,
+                                        onClick = { navigateTopTab(FeedTabRoute) },
+                                        colors = navColors,
+                                        icon = {
+                                            Icon(
+                                                if (isFeed) Icons.Rounded.AutoAwesome else Icons.Outlined.AutoAwesome,
+                                                contentDescription = "Feed"
+                                            )
+                                        },
+                                        label = { Text("Feed") }
+                                    )
+                                    NavigationBarItem(
+                                        selected = isLikes,
+                                        onClick = { navigateTopTab(LikesTabRoute) },
+                                        colors = navColors,
+                                        icon = {
+                                            BadgedBox(
+                                                badge = {
+                                                    if (likesReceivedCount > 0) {
+                                                        Badge { Text(likesReceivedCount.toString()) }
+                                                    }
+                                                }
+                                            ) {
+                                                Icon(
+                                                    if (isLikes) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                                                    contentDescription = "Likes"
+                                                )
+                                            }
+                                        },
+                                        label = { Text("Likes") }
+                                    )
+                                    NavigationBarItem(
+                                        selected = isChats,
+                                        onClick = { navigateTopTab(ChatsHomeRoute) },
+                                        colors = navColors,
+                                        icon = {
+                                            Icon(
+                                                if (isChats) Icons.Rounded.ChatBubble else Icons.Outlined.ChatBubbleOutline,
                                                 contentDescription = "Chats"
                                             )
                                         },
                                         label = { Text("Chats") }
                                     )
                                     NavigationBarItem(
-                                        selected = currentDestination?.hasRoute<PeopleDiscoverRoute>() == true,
-                                        onClick = {
-                                            navController.navigate(PeopleDiscoverRoute) {
-                                                popUpTo(ChatsHomeRoute) { inclusive = false }
-                                                launchSingleTop = true
-                                            }
-                                        },
+                                        selected = isProfile,
+                                        onClick = { navigateTopTab(ProfileTabRoute) },
+                                        colors = navColors,
                                         icon = {
                                             Icon(
-                                                if (currentDestination?.hasRoute<PeopleDiscoverRoute>() == true) Icons.Rounded.People else Icons.Outlined.PeopleOutline,
-                                                contentDescription = "Discover"
+                                                if (isProfile) Icons.Rounded.Person else Icons.Outlined.Person,
+                                                contentDescription = "Profile"
                                             )
                                         },
-                                        label = { Text("Discover") }
-                                    )
-                                    NavigationBarItem(
-                                        selected = currentDestination?.hasRoute<ProfileSettingsRoute>() == true,
-                                        onClick = {
-                                            navController.navigate(ProfileSettingsRoute) {
-                                                popUpTo(ChatsHomeRoute) { inclusive = false }
-                                                launchSingleTop = true
-                                            }
-                                        },
-                                        icon = {
-                                            Icon(
-                                                if (currentDestination?.hasRoute<ProfileSettingsRoute>() == true) Icons.Rounded.Settings else Icons.Outlined.Settings,
-                                                contentDescription = "Settings"
-                                            )
-                                        },
-                                        label = { Text("Settings") }
+                                        label = { Text("Profile") }
                                     )
                                 }
                             }
@@ -484,71 +564,62 @@ private fun AuthenticatedSiamChatApp(
                                 .consumeWindowInsets(innerPadding)
                         ) {
                             if (isTopLevelTab && useNavRail) {
-                                NavigationRail {
+                                NavigationRail(
+                                    containerColor = MaterialTheme.colorScheme.surface
+                                ) {
+                                    NavigationRailItem(
+                                        selected = currentDestination?.hasRoute<PeopleDiscoverRoute>() == true,
+                                        onClick = { navigateTopTab(PeopleDiscoverRoute) },
+                                        icon = { Icon(Icons.Rounded.Home, contentDescription = "Home") },
+                                        label = { Text("Home") }
+                                    )
+                                    NavigationRailItem(
+                                        selected = currentDestination?.hasRoute<FeedTabRoute>() == true,
+                                        onClick = { navigateTopTab(FeedTabRoute) },
+                                        icon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = "Feed") },
+                                        label = { Text("Feed") }
+                                    )
+                                    NavigationRailItem(
+                                        selected = currentDestination?.hasRoute<LikesTabRoute>() == true,
+                                        onClick = { navigateTopTab(LikesTabRoute) },
+                                        icon = { Icon(Icons.Rounded.Favorite, contentDescription = "Likes") },
+                                        label = { Text("Likes") }
+                                    )
                                     NavigationRailItem(
                                         selected = currentDestination?.hasRoute<ChatsHomeRoute>() == true,
-                                        onClick = {
-                                            navController.navigate(ChatsHomeRoute) {
-                                                popUpTo(ChatsHomeRoute) { inclusive = false }
-                                                launchSingleTop = true
-                                            }
-                                        },
+                                        onClick = { navigateTopTab(ChatsHomeRoute) },
                                         icon = { Icon(Icons.Rounded.ChatBubble, contentDescription = "Chats") },
                                         label = { Text("Chats") }
                                     )
                                     NavigationRailItem(
-                                        selected = currentDestination?.hasRoute<PeopleDiscoverRoute>() == true,
-                                        onClick = {
-                                            navController.navigate(PeopleDiscoverRoute) {
-                                                popUpTo(ChatsHomeRoute) { inclusive = false }
-                                                launchSingleTop = true
-                                            }
-                                        },
-                                        icon = { Icon(Icons.Rounded.People, contentDescription = "Discover") },
-                                        label = { Text("Discover") }
-                                    )
-                                    NavigationRailItem(
-                                        selected = currentDestination?.hasRoute<ProfileSettingsRoute>() == true,
-                                        onClick = {
-                                            navController.navigate(ProfileSettingsRoute) {
-                                                popUpTo(ChatsHomeRoute) { inclusive = false }
-                                                launchSingleTop = true
-                                            }
-                                        },
-                                        icon = { Icon(Icons.Rounded.Settings, contentDescription = "Settings") },
-                                        label = { Text("Settings") }
+                                        selected = currentDestination?.hasRoute<ProfileTabRoute>() == true,
+                                        onClick = { navigateTopTab(ProfileTabRoute) },
+                                        icon = { Icon(Icons.Rounded.Person, contentDescription = "Profile") },
+                                        label = { Text("Profile") }
                                     )
                                 }
                             }
 
+                            val pushEnter = slideInHorizontally(
+                                initialOffsetX = { it / 5 },
+                                animationSpec = tween(280, easing = FastOutSlowInEasing)
+                            ) + fadeIn(tween(240))
+                            val pushExit = fadeOut(tween(180))
+                            val popEnter = fadeIn(tween(220))
+                            val popExit = slideOutHorizontally(
+                                targetOffsetX = { it / 5 },
+                                animationSpec = tween(240, easing = FastOutSlowInEasing)
+                            ) + fadeOut(tween(180))
+
                             NavHost(
                                 navController = navController,
                                 startDestination = ChatsHomeRoute,
+                                enterTransition = { fadeIn(tween(210, easing = FastOutSlowInEasing)) },
+                                exitTransition = { fadeOut(tween(160)) },
+                                popEnterTransition = { fadeIn(tween(210, easing = FastOutSlowInEasing)) },
+                                popExitTransition = { fadeOut(tween(160)) },
                                 modifier = Modifier.weight(1f)
                             ) {
-                                composable<ChatsHomeRoute> {
-                                    ChatsListScreen(
-                                        viewModel = mainViewModel,
-                                        currentUser = profile,
-                                        onOpenConversation = { cid ->
-                                            navController.navigate(ChatDetailRoute(cid))
-                                        },
-                                        onOpenDiscover = {
-                                            navController.navigate(PeopleDiscoverRoute) {
-                                                popUpTo(ChatsHomeRoute) { inclusive = false }
-                                                launchSingleTop = true
-                                            }
-                                        },
-                                        onCreateGroup = { navController.navigate(CreateGroupRoute) },
-                                        onOpenSettings = {
-                                            navController.navigate(ProfileSettingsRoute) {
-                                                popUpTo(ChatsHomeRoute) { inclusive = false }
-                                                launchSingleTop = true
-                                            }
-                                        }
-                                    )
-                                }
-
                                 composable<PeopleDiscoverRoute> {
                                     PeopleDiscoverScreen(
                                         viewModel = mainViewModel,
@@ -562,18 +633,103 @@ private fun AuthenticatedSiamChatApp(
                                     )
                                 }
 
-                                composable<ProfileSettingsRoute> {
+                                composable<FeedTabRoute> {
+                                    FeedScreen(
+                                        viewModel = mainViewModel,
+                                        currentUser = profile,
+                                        onOpenUserProfile = { uid ->
+                                            navController.navigate(UserProfileViewRoute(uid))
+                                        }
+                                    )
+                                }
+
+                                composable<LikesTabRoute> {
+                                    LikesScreen(
+                                        viewModel = mainViewModel,
+                                        currentUser = profile,
+                                        onOpenConversation = { cid ->
+                                            navController.navigate(ChatDetailRoute(cid))
+                                        },
+                                        onOpenUserProfile = { uid ->
+                                            navController.navigate(UserProfileViewRoute(uid))
+                                        },
+                                        onStartVoiceCall = { peer ->
+                                            mainViewModel.startCallFromProfile(peer, CallType.VOICE) { newCallId ->
+                                                activeCallId = newCallId
+                                            }
+                                        }
+                                    )
+                                }
+
+                                composable<ChatsHomeRoute> {
+                                    ChatsListScreen(
+                                        viewModel = mainViewModel,
+                                        currentUser = profile,
+                                        onOpenConversation = { cid ->
+                                            navController.navigate(ChatDetailRoute(cid))
+                                        },
+                                        onOpenDiscover = { navigateTopTab(PeopleDiscoverRoute) },
+                                        onCreateGroup = { navController.navigate(CreateGroupRoute) },
+                                        onOpenProfile = { navigateTopTab(ProfileTabRoute) }
+                                    )
+                                }
+
+                                composable<ProfileTabRoute> {
+                                    ProfileDashboardScreen(
+                                        viewModel = mainViewModel,
+                                        currentUser = profile,
+                                        onOpenEditProfile = { initialTab ->
+                                            navController.navigate(EditProfileRoute(initialTab))
+                                        },
+                                        onOpenSettings = {
+                                            navController.navigate(SettingsRoute)
+                                        },
+                                        onOpenUserProfile = { uid ->
+                                            navController.navigate(UserProfileViewRoute(uid))
+                                        }
+                                    )
+                                }
+
+                                composable<EditProfileRoute>(
+                                    enterTransition = { pushEnter },
+                                    exitTransition = { pushExit },
+                                    popEnterTransition = { popEnter },
+                                    popExitTransition = { popExit }
+                                ) { entry ->
+                                    val route = entry.toRoute<EditProfileRoute>()
+                                    EditProfileTabbedScreen(
+                                        viewModel = mainViewModel,
+                                        currentUser = profile,
+                                        initialTab = route.initialTab,
+                                        onBack = { navController.popBackStack() }
+                                    )
+                                }
+
+                                composable<SettingsRoute>(
+                                    enterTransition = { pushEnter },
+                                    exitTransition = { pushExit },
+                                    popEnterTransition = { popEnter },
+                                    popExitTransition = { popExit }
+                                ) {
                                     SettingsScreen(
                                         viewModel = mainViewModel,
                                         currentUser = profile,
                                         appPreferences = appPrefs,
                                         preferencesRepository = preferencesRepository,
-                                        onEditProfile = { showEditProfile = true },
-                                        onSignOut = performSignOut
+                                        onEditProfile = {
+                                            navController.navigate(EditProfileRoute(0))
+                                        },
+                                        onSignOut = performSignOut,
+                                        onBack = { navController.popBackStack() }
                                     )
                                 }
 
-                                composable<ChatDetailRoute> { entry ->
+                                composable<ChatDetailRoute>(
+                                    enterTransition = { pushEnter },
+                                    exitTransition = { pushExit },
+                                    popEnterTransition = { popEnter },
+                                    popExitTransition = { popExit }
+                                ) { entry ->
                                     val route = entry.toRoute<ChatDetailRoute>()
                                     val detailViewModel: ChatDetailViewModel = viewModel(
                                         key = "${currentUserId}_${route.conversationId}",
@@ -612,7 +768,12 @@ private fun AuthenticatedSiamChatApp(
                                     )
                                 }
 
-                                composable<CreateGroupRoute> {
+                                composable<CreateGroupRoute>(
+                                    enterTransition = { pushEnter },
+                                    exitTransition = { pushExit },
+                                    popEnterTransition = { popEnter },
+                                    popExitTransition = { popExit }
+                                ) {
                                     CreateGroupScreen(
                                         viewModel = mainViewModel,
                                         onBack = { navController.popBackStack() },
@@ -623,7 +784,12 @@ private fun AuthenticatedSiamChatApp(
                                     )
                                 }
 
-                                composable<GroupInfoRoute> { entry ->
+                                composable<GroupInfoRoute>(
+                                    enterTransition = { pushEnter },
+                                    exitTransition = { pushExit },
+                                    popEnterTransition = { popEnter },
+                                    popExitTransition = { popExit }
+                                ) { entry ->
                                     val route = entry.toRoute<GroupInfoRoute>()
                                     val detailViewModel: ChatDetailViewModel = viewModel(
                                         key = "${currentUserId}_${route.conversationId}_info",
@@ -653,7 +819,12 @@ private fun AuthenticatedSiamChatApp(
                                     )
                                 }
 
-                                composable<UserProfileViewRoute> { entry ->
+                                composable<UserProfileViewRoute>(
+                                    enterTransition = { pushEnter },
+                                    exitTransition = { pushExit },
+                                    popEnterTransition = { popEnter },
+                                    popExitTransition = { popExit }
+                                ) { entry ->
                                     val route = entry.toRoute<UserProfileViewRoute>()
                                     val chatRepository = remember { ChatRepository(context) }
                                     UserProfileViewScreen(

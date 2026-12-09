@@ -10,9 +10,12 @@ import com.example.data.firebase.unwrapFirestoreError
 import com.example.data.model.CallType
 import com.example.data.model.Conversation
 import com.example.data.model.ConversationType
+import com.example.data.model.FeedPost
 import com.example.data.model.MessageType
+import com.example.data.model.PostComment
 import com.example.data.model.PrivateUserSettings
 import com.example.data.model.UiState
+import com.example.data.model.UserLike
 import com.example.data.model.UserProfile
 import com.example.data.model.UserStory
 import com.example.data.model.VoiceCallSession
@@ -22,9 +25,11 @@ import com.example.data.repository.AuthRepository
 import com.example.data.repository.CallRepository
 import com.example.data.repository.ChatRepository
 import com.example.data.repository.MediaCategory
+import com.example.data.repository.SocialRepository
 import com.example.data.repository.StorageRepository
 import com.example.data.repository.StoryRepository
 import com.example.data.repository.UploadState
+import kotlinx.coroutines.flow.Flow
 import com.example.notifications.MessageNotificationTracker
 import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.Dispatchers
@@ -56,6 +61,7 @@ class MainViewModel(
     private val preferencesRepository: ThemePreferencesRepository? = null,
     private val storyRepository: StoryRepository? = null,
     private val callRepository: CallRepository? = null,
+    private val socialRepository: SocialRepository? = null,
 ) : ViewModel() {
 
     val currentUserProfile: StateFlow<UiState<UserProfile?>> =
@@ -149,6 +155,53 @@ class MainViewModel(
                 initialValue = emptyList()
             )
 
+    private val _isPublishingPost = MutableStateFlow(false)
+    val isPublishingPost: StateFlow<Boolean> = _isPublishingPost.asStateFlow()
+
+    val feedPosts: StateFlow<List<FeedPost>> =
+        (socialRepository?.observeFeedPosts() ?: flowOf(emptyList()))
+            .catch { error ->
+                unwrapFirestoreError(error)
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = emptyList()
+            )
+
+    val userLikes: StateFlow<List<UserLike>> =
+        (socialRepository?.observeUserLikes(currentUserId) ?: flowOf(emptyList()))
+            .catch { error ->
+                unwrapFirestoreError(error)
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = emptyList()
+            )
+
+    val likedByMeUids: StateFlow<Set<String>> =
+        userLikes.map { likes ->
+            likes.filter { it.fromUid == currentUserId }.map { it.toUid }.toSet()
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptySet()
+        )
+
+    val mutualMatchUids: StateFlow<Set<String>> =
+        userLikes.map { likes ->
+            val likedByMe = likes.filter { it.fromUid == currentUserId }.map { it.toUid }.toSet()
+            val likedMe = likes.filter { it.toUid == currentUserId }.map { it.fromUid }.toSet()
+            likedByMe.intersect(likedMe)
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptySet()
+        )
+
     private val _appPreferences = MutableStateFlow(AppPreferences())
 
     val filteredConversations: StateFlow<UiState<List<Conversation>>> = combine(
@@ -227,6 +280,19 @@ class MainViewModel(
                     .distinct()
                 if (storyUids.isNotEmpty()) {
                     chatRepository.getUsersByIds(storyUids).onSuccess { map ->
+                        _peerProfiles.value = _peerProfiles.value + map
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            userLikes.collect { likes ->
+                val likeUids = likes
+                    .flatMap { listOf(it.fromUid, it.toUid) }
+                    .filter { it.isNotBlank() && it != currentUserId && !_peerProfiles.value.containsKey(it) }
+                    .distinct()
+                if (likeUids.isNotEmpty()) {
+                    chatRepository.getUsersByIds(likeUids).onSuccess { map ->
                         _peerProfiles.value = _peerProfiles.value + map
                     }
                 }
@@ -393,7 +459,7 @@ class MainViewModel(
                 }
                 _contactMatches.value = matches
                 if (matches.isEmpty()) {
-                    _actionMessage.value = "None of your contacts have registered a SiamChat profile yet."
+                    _actionMessage.value = "None of your contacts have registered a SHONGI profile yet."
                 }
             }
         }
@@ -404,7 +470,20 @@ class MainViewModel(
         displayName: String,
         bio: String,
         photoUrl: String?,
-    ): Result<Unit> = authRepository.saveUserProfile(username, displayName, bio, photoUrl)
+        city: String? = null,
+        age: Int? = null,
+        interests: List<String>? = null,
+        galleryPhotos: List<String>? = null,
+    ): Result<Unit> = authRepository.saveUserProfile(
+        usernameInput = username,
+        displayNameInput = displayName,
+        bioInput = bio,
+        photoUrl = photoUrl,
+        cityInput = city,
+        ageInput = age,
+        interestsInput = interests,
+        galleryPhotosInput = galleryPhotos,
+    )
 
     suspend fun checkUsernameAvailability(username: String): Result<Boolean> =
         authRepository.isUsernameAvailable(username, currentUserId)
@@ -416,6 +495,26 @@ class MainViewModel(
                 uri = uri,
                 storagePath = "avatars/$currentUserId",
                 category = MediaCategory.AVATAR,
+                fallbackMime = "image/jpeg"
+            ).collect { state ->
+                _avatarUploadState.value = state
+                if (state is UploadState.Success) {
+                    onUploaded(state.downloadUrl)
+                    _avatarUploadState.value = null
+                } else if (state is UploadState.Error) {
+                    _actionMessage.value = state.message
+                }
+            }
+        }
+    }
+
+    fun uploadGalleryPhoto(context: Context, uri: Uri, onUploaded: (String) -> Unit) {
+        viewModelScope.launch {
+            storageRepository.uploadFile(
+                context = context,
+                uri = uri,
+                storagePath = "gallery/$currentUserId",
+                category = MediaCategory.GALLERY,
                 fallbackMime = "image/jpeg"
             ).collect { state ->
                 _avatarUploadState.value = state
@@ -679,6 +778,108 @@ class MainViewModel(
                     text = summary
                 )
             }
+        }
+    }
+
+    fun createFeedPost(
+        context: Context,
+        category: String,
+        text: String,
+        photoUris: List<Uri>,
+        onDone: () -> Unit,
+    ) {
+        val current = (currentUserProfile.value as? UiState.Success)?.data ?: return
+        val repo = socialRepository ?: return
+        if (_isPublishingPost.value) return
+        viewModelScope.launch {
+            _isPublishingPost.value = true
+            try {
+                val uploadedUrls = mutableListOf<String>()
+                for (uri in photoUris.take(4)) {
+                    storageRepository.uploadFile(
+                        context = context,
+                        uri = uri,
+                        storagePath = "posts/$currentUserId",
+                        category = MediaCategory.GALLERY,
+                        fallbackMime = "image/jpeg"
+                    ).collect { state ->
+                        if (state is UploadState.Success) {
+                            uploadedUrls.add(state.downloadUrl)
+                        } else if (state is UploadState.Error) {
+                            throw IllegalStateException(state.message)
+                        }
+                    }
+                }
+                repo.createPost(current, category, text, uploadedUrls)
+                    .onSuccess {
+                        _actionMessage.value = "Post published!"
+                        onDone()
+                    }
+                    .onFailure { err ->
+                        _actionMessage.value = err.localizedMessage ?: "Failed to publish post."
+                    }
+            } catch (e: Exception) {
+                _actionMessage.value = e.localizedMessage ?: "Failed to upload photos."
+            } finally {
+                _isPublishingPost.value = false
+            }
+        }
+    }
+
+    fun togglePostLike(post: FeedPost) {
+        val repo = socialRepository ?: return
+        viewModelScope.launch {
+            repo.togglePostLike(post).onFailure {
+                _actionMessage.value = it.localizedMessage ?: "Failed to update like."
+            }
+        }
+    }
+
+    fun deleteFeedPost(postId: String) {
+        val repo = socialRepository ?: return
+        viewModelScope.launch {
+            repo.deletePost(postId)
+                .onSuccess { _actionMessage.value = "Post removed." }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Failed to delete post." }
+        }
+    }
+
+    fun observePostComments(postId: String): Flow<List<PostComment>> =
+        socialRepository?.observePostComments(postId) ?: flowOf(emptyList())
+
+    fun addPostComment(post: FeedPost, text: String, onDone: () -> Unit) {
+        val current = (currentUserProfile.value as? UiState.Success)?.data ?: return
+        val repo = socialRepository ?: return
+        viewModelScope.launch {
+            repo.addPostComment(post, current, text)
+                .onSuccess { onDone() }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Comment failed." }
+        }
+    }
+
+    fun toggleLikeUser(targetUser: UserProfile) {
+        val current = (currentUserProfile.value as? UiState.Success)?.data ?: return
+        val repo = socialRepository ?: return
+        val currentlyLiked = likedByMeUids.value.contains(targetUser.uid)
+        viewModelScope.launch {
+            repo.toggleUserLike(current, targetUser, currentlyLiked)
+                .onSuccess { nowLiked ->
+                    val likedBack = userLikes.value.any { it.fromUid == targetUser.uid && it.toUid == currentUserId }
+                    _actionMessage.value = when {
+                        nowLiked && likedBack -> "It's a match with ${targetUser.displayName}!"
+                        nowLiked -> "Liked ${targetUser.displayName}"
+                        else -> "Like removed"
+                    }
+                }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Action failed." }
+        }
+    }
+
+    fun downloadImage(context: Context, url: String, fileName: String) {
+        viewModelScope.launch {
+            storageRepository.saveMediaToDownloads(context, url, fileName, "image/jpeg")
+                .onSuccess { _actionMessage.value = it }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Download failed." }
         }
     }
 

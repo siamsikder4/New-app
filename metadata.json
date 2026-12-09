@@ -1,6 +1,6 @@
 {
-  "name": "SiamChat",
-  "description": "Real-time native Android messaging application with Firebase Auth, Cloud Firestore, Firebase Storage, group chats, and media sharing.",
+  "name": "SHONGI",
+  "description": "SHONGI — Real-time social messaging, feed posts, stories, mutual likes, and voice/video calling powered by Firebase.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

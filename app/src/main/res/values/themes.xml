@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.SiamChat" parent="android:Theme.DeviceDefault.NoActionBar" />
+    <style name="Theme.SiamChat" parent="android:Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/shongi_splash_bg</item>
+    </style>
 </resources>

@@ -853,7 +853,7 @@ fun FullScreenStoryViewerDialog(
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column {
                                     Text(
-                                        text = viewer?.displayName ?: "SiamChat User",
+                                        text = viewer?.displayName ?: "SHONGI User",
                                         style = MaterialTheme.typography.titleSmall
                                     )
                                     viewer?.username?.takeIf { it.isNotBlank() }?.let { un ->
