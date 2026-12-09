@@ -121,18 +121,16 @@ class ChatRepository(
 
     suspend fun searchUsers(query: String, excludeUid: String): Result<List<UserProfile>> {
         val clean = query.trim().removePrefix("@").lowercase()
+        if (clean.length < 2) {
+            return Result.success(emptyList())
+        }
         return try {
-            val baseQuery = if (clean.isEmpty()) {
-                db.collection("users")
-                    .whereGreaterThanOrEqualTo("usernameLower", "")
-                    .limit(25)
-            } else {
-                db.collection("users")
-                    .whereGreaterThanOrEqualTo("usernameLower", clean)
-                    .whereLessThanOrEqualTo("usernameLower", "$clean\uf8ff")
-                    .limit(25)
-            }
-            val snap = baseQuery.get().await()
+            val snap = db.collection("users")
+                .whereGreaterThanOrEqualTo("usernameLower", clean)
+                .whereLessThanOrEqualTo("usernameLower", "$clean\uf8ff")
+                .limit(25)
+                .get()
+                .await()
             val users = snap.toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 .filter { it.uid != excludeUid }
                 .sortedBy { it.usernameLower }
@@ -142,6 +140,53 @@ class ChatRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.LIST, "users")
             Result.failure(e)
+        }
+    }
+
+    suspend fun searchUsersByUsernames(handles: List<String>, excludeUid: String): Result<List<UserProfile>> {
+        val normalized = handles
+            .map { it.trim().removePrefix("@").lowercase() }
+            .filter { it.length >= 2 }
+            .distinct()
+            .take(30)
+        if (normalized.isEmpty()) return Result.success(emptyList())
+        return try {
+            val collected = mutableListOf<UserProfile>()
+            normalized.chunked(10).forEach { chunk ->
+                val snap = db.collection("users")
+                    .whereIn("usernameLower", chunk)
+                    .get()
+                    .await()
+                collected += snap.toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }
+            Result.success(
+                collected
+                    .distinctBy { it.uid }
+                    .filter { it.uid != excludeUid }
+                    .sortedBy { it.usernameLower }
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "users")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setTypingStatus(conversationId: String, isTyping: Boolean) {
+        val uid = auth.currentUser?.uid ?: return
+        if (conversationId.isBlank()) return
+        runCatching {
+            val value: Any = if (isTyping) FieldValue.serverTimestamp() else FieldValue.delete()
+            db.collection("conversations")
+                .document(conversationId)
+                .update(
+                    mapOf(
+                        "typingAt.$uid" to value,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                )
+                .await()
         }
     }
 
@@ -325,6 +370,7 @@ class ChatRepository(
                     "lastMessageSenderId" to uid,
                     "lastMessageAt" to FieldValue.serverTimestamp(),
                     "unreadCounts" to updatedUnread,
+                    "typingAt.$uid" to FieldValue.delete(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             ).await()

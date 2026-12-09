@@ -63,6 +63,7 @@
         "lastMessageSenderId": { "type": "string", "description": "UID of last message sender." },
         "lastMessageAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last message." },
         "unreadCounts": { "type": "object", "description": "Per-UID unread count map." },
+        "typingAt": { "type": "object", "description": "Per-UID typing activity timestamp map." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Creation server timestamp." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Update server timestamp." }
       },
@@ -124,10 +125,11 @@
         "caption": { "type": "string" },
         "gradientIndex": { "type": "integer" },
         "viewerUids": { "type": "array" },
+        "visibleToUids": { "type": "array", "description": "Author and connected friend UIDs allowed to view this story." },
         "createdAt": { "type": "string", "format": "date-time" },
         "expiresAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["authorUid", "authorName", "authorUsername", "mediaType", "caption", "gradientIndex", "viewerUids", "createdAt", "expiresAt"]
+      "required": ["authorUid", "authorName", "authorUsername", "mediaType", "caption", "gradientIndex", "viewerUids", "visibleToUids", "createdAt", "expiresAt"]
     },
     "VoiceCallSession": {
       "title": "VoiceCallSession",

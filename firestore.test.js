@@ -453,9 +453,10 @@ test("Free inline media and chunked media subcollection enforce participant isol
   );
 });
 
-test("Stories enforce author ownership, bounded list queries, and safe viewer tracking", async () => {
+test("Stories enforce friend-only visibility, author ownership, bounded list queries, and safe viewer tracking", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
   const created = pastDate(5000);
   const expires = new Date(Date.now() + 24 * 60 * 60 * 1000);
 
@@ -469,14 +470,19 @@ test("Stories enforce author ownership, bounded list queries, and safe viewer tr
       caption: "Sunset walk",
       gradientIndex: 0,
       viewerUids: [],
+      visibleToUids: [ALICE_UID, BOB_UID],
       createdAt: created,
       expiresAt: expires,
     })
   );
 
-  // Bounded query succeeds; unbounded fails
-  await assertSucceeds(bobDb.collection("stories").limit(50).get());
-  await assertFails(bobDb.collection("stories").get());
+  // Friend Bob can list friend-scoped stories; Charlie (stranger) cannot read or list
+  await assertSucceeds(
+    bobDb.collection("stories").where("visibleToUids", "array-contains", BOB_UID).limit(50).get()
+  );
+  await assertFails(bobDb.collection("stories").limit(50).get());
+  await assertFails(charlieDb.collection("stories").doc("story_1").get());
+  await assertFails(charlieDb.collection("stories").doc("story_1").update({ viewerUids: [CHARLIE_UID] }));
 
   // Bob can record his own view, but cannot spoof caption or remove viewers
   await assertSucceeds(
@@ -545,6 +551,31 @@ test("Voice & Video calls and live audio frames enforce participant isolation", 
       .get()
   );
 
+  // Alice sends and updates a live video frame doc
+  await assertSucceeds(
+    aliceDb.collection("calls").doc(callId).collection("videoFrames").doc(ALICE_UID).set({
+      participantUids: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      seq: 1,
+      data: "VVVV",
+      createdAt: t2,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("calls").doc(callId).collection("videoFrames").doc(ALICE_UID).set({
+      participantUids: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      seq: 2,
+      data: "WWWW",
+      createdAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("calls").doc(callId).collection("videoFrames")
+      .where("participantUids", "array-contains", BOB_UID)
+      .get()
+  );
+
   // Non-participant Charlie cannot read, answer, or inject frames
   await assertFails(charlieDb.collection("calls").doc(callId).get());
   await assertFails(
@@ -560,6 +591,53 @@ test("Voice & Video calls and live audio frames enforce participant isolation", 
       seq: 1,
       data: "BBBB",
       createdAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    charlieDb.collection("calls").doc(callId).collection("videoFrames").doc(CHARLIE_UID).set({
+      participantUids: [ALICE_UID, BOB_UID],
+      senderId: CHARLIE_UID,
+      seq: 1,
+      data: "BBBB",
+      createdAt: pastDate(1000),
+    })
+  );
+});
+
+test("Conversation typingAt updates are restricted to participants", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const dmId = `dm_${ALICE_UID}_${BOB_UID}`;
+  const t1 = pastDate(10000);
+
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc(dmId).set({
+      type: "DIRECT",
+      title: "",
+      createdBy: ALICE_UID,
+      participantUids: [ALICE_UID, BOB_UID],
+      adminUids: [ALICE_UID],
+      lastMessageText: "",
+      lastMessageType: "TEXT",
+      lastMessageSenderId: "",
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+      createdAt: t1,
+      updatedAt: t1,
+    })
+  );
+
+  await assertSucceeds(
+    bobDb.collection("conversations").doc(dmId).update({
+      [`typingAt.${BOB_UID}`]: pastDate(500),
+      updatedAt: pastDate(500),
+    })
+  );
+
+  await assertFails(
+    charlieDb.collection("conversations").doc(dmId).update({
+      [`typingAt.${CHARLIE_UID}`]: pastDate(500),
+      updatedAt: pastDate(500),
     })
   );
 });

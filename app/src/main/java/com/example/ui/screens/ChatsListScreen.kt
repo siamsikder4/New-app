@@ -35,6 +35,8 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PersonSearch
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -124,9 +126,12 @@ fun ChatsListScreen(
         }
     }
 
-    val onlinePeers = peerProfiles.values
-        .filter { it.uid != currentUser.uid && it.online }
-        .sortedBy { it.displayName }
+    val onlinePeers = remember(peerProfiles, currentUser.uid) {
+        val nowMs = System.currentTimeMillis()
+        peerProfiles.values
+            .filter { it.uid != currentUser.uid && it.isEffectivelyOnline(nowMs) }
+            .sortedBy { it.displayName }
+    }
 
     val recentMatchProfiles = remember(mutualMatchUids, peerProfiles) {
         mutualMatchUids.mapNotNull { peerProfiles[it] }
@@ -178,7 +183,7 @@ fun ChatsListScreen(
                             photoUrl = currentUser.photoUrl,
                             displayName = currentUser.displayName,
                             size = 42.dp,
-                            isOnline = currentUser.online
+                            isOnline = currentUser.isEffectivelyOnline()
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
@@ -315,7 +320,11 @@ fun ChatsListScreen(
                                     contentPadding = PaddingValues(horizontal = 20.dp),
                                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                                 ) {
-                                    items(onlinePeers, key = { it.uid }) { peer ->
+                                    items(
+                                        items = onlinePeers,
+                                        key = { it.uid },
+                                        contentType = { "online_peer" }
+                                    ) { peer ->
                                         Column(
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             modifier = Modifier
@@ -364,7 +373,11 @@ fun ChatsListScreen(
                                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        items(state.data, key = { it.id }) { conversation ->
+                                        items(
+                                            items = state.data,
+                                            key = { it.id },
+                                            contentType = { "conversation_row" }
+                                        ) { conversation ->
                                             val peer = conversation.peerUid(currentUser.uid)?.let { peerProfiles[it] }
                                             ConversationRowCard(
                                                 conversation = conversation,
@@ -423,6 +436,14 @@ fun ChatsListScreen(
     }
 }
 
+private data class OliveStoryAuthor(
+    val uid: String,
+    val name: String,
+    val photoUrl: String?,
+    val hasUnseen: Boolean,
+    val totalViews: Int,
+)
+
 @Composable
 private fun OliveStoriesAndMatchesStrip(
     stories: List<UserStory>,
@@ -436,6 +457,9 @@ private fun OliveStoriesAndMatchesStrip(
     val myStories = remember(stories, currentUser.uid) {
         stories.filter { it.authorUid == currentUser.uid }
     }
+    val myTotalViews = remember(myStories) {
+        myStories.sumOf { it.viewerUids.size }
+    }
     val storyAuthors = remember(stories, currentUser.uid, peerProfiles) {
         stories
             .filter { it.authorUid != currentUser.uid }
@@ -443,10 +467,12 @@ private fun OliveStoriesAndMatchesStrip(
             .map { (uid, list) ->
                 val profile = peerProfiles[uid]
                 val latest = list.lastOrNull()
-                Triple(
-                    uid,
-                    profile?.displayName?.ifBlank { latest?.authorName } ?: latest?.authorName ?: "Member",
-                    (profile?.photoUrl ?: latest?.authorPhotoUrl) to list.any { !it.hasViewed(currentUser.uid) }
+                OliveStoryAuthor(
+                    uid = uid,
+                    name = profile?.displayName?.ifBlank { latest?.authorName } ?: latest?.authorName ?: "Member",
+                    photoUrl = profile?.photoUrl ?: latest?.authorPhotoUrl,
+                    hasUnseen = list.any { !it.hasViewed(currentUser.uid) },
+                    totalViews = list.sumOf { it.viewerUids.size }
                 )
             }
     }
@@ -464,7 +490,7 @@ private fun OliveStoriesAndMatchesStrip(
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Your Story Card (Rounded Square matching mockup)
-            item(key = "your_story_card") {
+            item(key = "your_story_card", contentType = "story_tile") {
                 val hasMine = myStories.isNotEmpty()
                 val model = rememberCoilImageModel(currentUser.photoUrl)
                 Column(
@@ -503,6 +529,33 @@ private fun OliveStoriesAndMatchesStrip(
                                 color = Color.White
                             )
                         }
+                        if (myTotalViews > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color.Black.copy(alpha = 0.65f),
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Visibility,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(10.dp)
+                                    )
+                                    Text(
+                                        text = myTotalViews.toString(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
@@ -533,50 +586,80 @@ private fun OliveStoriesAndMatchesStrip(
             }
 
             // Peer Stories
-            items(storyAuthors, key = { "story_${it.first}" }) { (uid, name, photoAndUnseen) ->
-                val (photoUrl, hasUnseen) = photoAndUnseen
-                val model = rememberCoilImageModel(photoUrl)
+            items(
+                items = storyAuthors,
+                key = { "story_${it.uid}" },
+                contentType = { "story_tile" }
+            ) { author ->
+                val model = rememberCoilImageModel(author.photoUrl)
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .width(68.dp)
-                        .clickable { onOpenAuthorStories(uid) }
-                        .testTag("story_avatar_$uid")
+                        .clickable { onOpenAuthorStories(author.uid) }
+                        .testTag("story_avatar_${author.uid}")
                 ) {
                     Box(
                         modifier = Modifier
                             .size(66.dp)
                             .clip(RoundedCornerShape(18.dp))
                             .border(
-                                width = if (hasUnseen) 2.5.dp else 1.2.dp,
-                                color = if (hasUnseen) WarmButterGold else Color.White.copy(alpha = 0.45f),
+                                width = if (author.hasUnseen) 2.5.dp else 1.2.dp,
+                                color = if (author.hasUnseen) WarmButterGold else Color.White.copy(alpha = 0.45f),
                                 shape = RoundedCornerShape(18.dp)
                             )
                             .background(Color.White.copy(alpha = 0.16f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (!photoUrl.isNullOrBlank()) {
+                        if (!author.photoUrl.isNullOrBlank()) {
                             AsyncImage(
                                 model = model,
-                                contentDescription = name,
+                                contentDescription = author.name,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else {
                             Text(
-                                text = name.take(2).uppercase(),
+                                text = author.name.take(2).uppercase(),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White
                             )
                         }
+                        if (author.totalViews > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color.Black.copy(alpha = 0.65f),
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Visibility,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(10.dp)
+                                    )
+                                    Text(
+                                        text = author.totalViews.toString(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = name.substringBefore(" "),
+                        text = author.name.substringBefore(" "),
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White,
-                        fontWeight = if (hasUnseen) FontWeight.Bold else FontWeight.Normal,
+                        fontWeight = if (author.hasUnseen) FontWeight.Bold else FontWeight.Normal,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -584,9 +667,13 @@ private fun OliveStoriesAndMatchesStrip(
             }
 
             // Real Mutual Matches not already shown in storyAuthors
-            val storyUidsSet = storyAuthors.map { it.first }.toSet()
+            val storyUidsSet = storyAuthors.map { it.uid }.toSet()
             val extraMatches = recentMatches.filter { !storyUidsSet.contains(it.uid) }
-            items(extraMatches, key = { "recent_match_${it.uid}" }) { matchPeer ->
+            items(
+                items = extraMatches,
+                key = { "recent_match_${it.uid}" },
+                contentType = { "match_tile" }
+            ) { matchPeer ->
                 val model = rememberCoilImageModel(matchPeer.photoUrl)
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -647,11 +734,14 @@ private fun ConversationRowCard(
         peer?.displayName?.ifBlank { "@${peer.username}" } ?: "Direct Message"
     }
     val photoUrl = if (isGroup) conversation.photoUrl else peer?.photoUrl
-    val isOnline = !isGroup && (peer?.online == true)
+    val isOnline = !isGroup && (peer?.isEffectivelyOnline() == true)
+    val isTyping = conversation.activeTypingUids(currentUserId).isNotEmpty()
     val unread = conversation.unreadCountFor(currentUserId)
-    val timeLabel = ChatDateFormatter.formatConversationTime(
-        conversation.lastMessageAt ?: conversation.updatedAt ?: conversation.createdAt
-    )
+    val timeLabel = remember(conversation.lastMessageAt, conversation.updatedAt, conversation.createdAt) {
+        ChatDateFormatter.formatConversationTime(
+            conversation.lastMessageAt ?: conversation.updatedAt ?: conversation.createdAt
+        )
+    }
 
     Surface(
         shape = RoundedCornerShape(22.dp),
@@ -725,40 +815,51 @@ private fun ConversationRowCard(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.weight(1f)
                     ) {
-                        val mediaIcon = when (conversation.lastMsgType) {
-                            MessageType.IMAGE -> Icons.Rounded.Image
-                            MessageType.VIDEO -> Icons.Rounded.Videocam
-                            MessageType.DOCUMENT -> Icons.Rounded.Description
-                            MessageType.AUDIO -> Icons.Rounded.Audiotrack
-                            else -> null
-                        }
-                        if (mediaIcon != null) {
-                            Icon(
-                                imageVector = mediaIcon,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .size(15.dp)
-                                    .padding(end = 4.dp)
+                        if (isTyping) {
+                            Text(
+                                text = "typing...",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        } else {
+                            val mediaIcon = when (conversation.lastMsgType) {
+                                MessageType.IMAGE -> Icons.Rounded.Image
+                                MessageType.VIDEO -> Icons.Rounded.Videocam
+                                MessageType.DOCUMENT -> Icons.Rounded.Description
+                                MessageType.AUDIO -> Icons.Rounded.Audiotrack
+                                else -> null
+                            }
+                            if (mediaIcon != null) {
+                                Icon(
+                                    imageVector = mediaIcon,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .size(15.dp)
+                                        .padding(end = 4.dp)
+                                )
+                            }
+                            val prefix = if (conversation.lastMessageSenderId == currentUserId &&
+                                conversation.lastMessageText.isNotBlank() &&
+                                conversation.lastMsgType != MessageType.SYSTEM
+                            ) {
+                                "You: "
+                            } else {
+                                ""
+                            }
+                            val previewText = conversation.lastMessageText.ifBlank { "No messages yet" }
+                            Text(
+                                text = "$prefix$previewText",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (unread > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = if (unread > 0) FontWeight.Medium else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        val prefix = if (conversation.lastMessageSenderId == currentUserId &&
-                            conversation.lastMessageText.isNotBlank() &&
-                            conversation.lastMsgType != MessageType.SYSTEM
-                        ) {
-                            "You: "
-                        } else {
-                            ""
-                        }
-                        val previewText = conversation.lastMessageText.ifBlank { "No messages yet" }
-                        Text(
-                            text = "$prefix$previewText",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (unread > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = if (unread > 0) FontWeight.Medium else FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
 
                     if (unread > 0) {

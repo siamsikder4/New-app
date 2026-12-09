@@ -55,6 +55,12 @@ data class UserProfile(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
+    fun isEffectivelyOnline(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (!online) return false
+        val seenMs = lastSeen?.toDate()?.time ?: return false
+        return (nowMs - seenMs) in -60_000L..85_000L
+    }
+
     fun completionPercent(): Int {
         var score = 20 // Signed in + username
         if (displayName.isNotBlank()) score += 15
@@ -95,6 +101,7 @@ data class Conversation(
     val lastMessageSenderId: String = "",
     @ServerTimestamp val lastMessageAt: Timestamp? = null,
     val unreadCounts: Map<String, Long> = emptyMap(),
+    val typingAt: Map<String, Timestamp> = emptyMap(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
@@ -109,6 +116,13 @@ data class Conversation(
 
     fun peerUid(currentUserId: String): String? =
         participantUids.firstOrNull { it != currentUserId }
+
+    fun activeTypingUids(currentUserId: String, nowMs: Long = System.currentTimeMillis()): List<String> =
+        typingAt.entries
+            .filter { (uid, ts) ->
+                uid != currentUserId && (nowMs - ts.toDate().time) < 6_500L
+            }
+            .map { it.key }
 }
 
 @Keep
@@ -175,6 +189,7 @@ data class UserStory(
     val caption: String = "",
     val gradientIndex: Int = 0,
     val viewerUids: List<String> = emptyList(),
+    val visibleToUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     val expiresAt: Timestamp? = null,
 ) {
@@ -256,6 +271,17 @@ data class VoiceCallSession(
 @Keep
 @IgnoreExtraProperties
 data class CallAudioFrame(
+    @DocumentId val id: String = "",
+    val participantUids: List<String> = emptyList(),
+    val senderId: String = "",
+    val seq: Int = 0,
+    val data: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CallVideoFrame(
     @DocumentId val id: String = "",
     val participantUids: List<String> = emptyList(),
     val senderId: String = "",

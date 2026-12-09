@@ -36,9 +36,10 @@ class StoryRepository(
         auth.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing stories.")
 
-    fun observeActiveStories(): Flow<List<UserStory>> =
+    fun observeActiveStories(currentUid: String): Flow<List<UserStory>> =
         db.collection("stories")
-            .limit(50)
+            .whereArrayContains("visibleToUids", currentUid)
+            .limit(60)
             .snapshots()
             .map { snapshot ->
                 val nowMs = System.currentTimeMillis()
@@ -56,11 +57,13 @@ class StoryRepository(
         author: UserProfile,
         mediaUrl: String,
         caption: String,
+        friendUids: List<String> = emptyList(),
     ): Result<String> {
         val docRef = db.collection("stories").document()
         return try {
             val uid = requireUserId()
             val expiresAt = Timestamp(Date(System.currentTimeMillis() + STORY_TTL_MS))
+            val visibleTo = (friendUids + uid).distinct().take(500)
             val payload = mutableMapOf<String, Any?>(
                 "authorUid" to uid,
                 "authorName" to author.displayName.ifBlank { author.username.ifBlank { "User" } }.take(80),
@@ -71,6 +74,7 @@ class StoryRepository(
                 "caption" to caption.trim().take(300),
                 "gradientIndex" to 0,
                 "viewerUids" to emptyList<String>(),
+                "visibleToUids" to visibleTo,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "expiresAt" to expiresAt,
             ).filterValues { it != null } as Map<String, Any>
@@ -89,6 +93,7 @@ class StoryRepository(
         author: UserProfile,
         text: String,
         gradientIndex: Int,
+        friendUids: List<String> = emptyList(),
     ): Result<String> {
         val cleanText = text.trim().take(300)
         if (cleanText.isEmpty()) {
@@ -98,6 +103,7 @@ class StoryRepository(
         return try {
             val uid = requireUserId()
             val expiresAt = Timestamp(Date(System.currentTimeMillis() + STORY_TTL_MS))
+            val visibleTo = (friendUids + uid).distinct().take(500)
             val payload = mutableMapOf<String, Any?>(
                 "authorUid" to uid,
                 "authorName" to author.displayName.ifBlank { author.username.ifBlank { "User" } }.take(80),
@@ -107,6 +113,7 @@ class StoryRepository(
                 "caption" to cleanText,
                 "gradientIndex" to gradientIndex.coerceIn(0, 10),
                 "viewerUids" to emptyList<String>(),
+                "visibleToUids" to visibleTo,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "expiresAt" to expiresAt,
             ).filterValues { it != null } as Map<String, Any>
@@ -118,6 +125,25 @@ class StoryRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, docRef.path)
             Result.failure(e)
+        }
+    }
+
+    suspend fun syncOwnStoriesVisibility(uid: String, friendUids: List<String>) {
+        if (auth.currentUser?.uid != uid) return
+        val targetVisible = (friendUids + uid).distinct().take(500)
+        val targetSet = targetVisible.toSet()
+        runCatching {
+            val snap = db.collection("stories")
+                .whereEqualTo("authorUid", uid)
+                .get()
+                .await()
+            val nowMs = System.currentTimeMillis()
+            snap.documents.forEach { doc ->
+                val story = doc.toObject(UserStory::class.java)
+                if (story != null && !story.isExpired(nowMs) && story.visibleToUids.toSet() != targetSet) {
+                    doc.reference.update("visibleToUids", targetVisible).await()
+                }
+            }
         }
     }
 

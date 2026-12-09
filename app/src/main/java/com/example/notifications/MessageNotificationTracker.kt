@@ -18,6 +18,7 @@ object MessageNotificationTracker {
     private const val PREFS_NAME = "siamchat_notif_state"
     private const val KEY_PREFIX_LAST_TS = "last_ts_"
     private const val TEST_NOTIF_ID = 9001
+    private const val LEGACY_SYNC_NOTIF_ID = 4401
 
     private val lock = Any()
 
@@ -35,8 +36,17 @@ object MessageNotificationTracker {
         isAppInForeground = inForeground
     }
 
+    fun isAppForeground(): Boolean = isAppInForeground
+
     fun isCurrentlyViewing(conversationId: String): Boolean =
         isAppInForeground && activeConversationId == conversationId
+
+    fun cancelLegacySyncNotification(context: Context) {
+        runCatching {
+            val manager = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.cancel(LEGACY_SYNC_NOTIF_ID)
+        }
+    }
 
     fun hasPostNotificationPermission(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
@@ -83,6 +93,79 @@ object MessageNotificationTracker {
     }
 
     @SuppressLint("MissingPermission")
+    fun showIncomingCallNotification(
+        context: Context,
+        callId: String,
+        callerName: String,
+        isVideo: Boolean,
+    ) {
+        val appContext = context.applicationContext
+        if (!hasPostNotificationPermission(appContext)) return
+
+        SiamChatMessagingService.createNotificationChannels(appContext)
+
+        val channelId = appContext.getString(R.string.notification_channel_calls_id)
+        val openIntent = Intent(appContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(SiamChatMessagingService.EXTRA_CALL_ID, callId)
+        }
+        val openPending = PendingIntent.getActivity(
+            appContext,
+            ("open_call_$callId").hashCode(),
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val answerIntent = Intent(appContext, CallNotificationReceiver::class.java).apply {
+            action = CallNotificationReceiver.ACTION_ANSWER_CALL
+            putExtra(SiamChatMessagingService.EXTRA_CALL_ID, callId)
+        }
+        val answerPending = PendingIntent.getBroadcast(
+            appContext,
+            ("answer_call_$callId").hashCode(),
+            answerIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val declineIntent = Intent(appContext, CallNotificationReceiver::class.java).apply {
+            action = CallNotificationReceiver.ACTION_DECLINE_CALL
+            putExtra(SiamChatMessagingService.EXTRA_CALL_ID, callId)
+        }
+        val declinePending = PendingIntent.getBroadcast(
+            appContext,
+            ("decline_call_$callId").hashCode(),
+            declineIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val kindLabel = if (isVideo) "Incoming video call on SHONGI" else "Incoming voice call on SHONGI"
+        val builder = NotificationCompat.Builder(appContext, channelId)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(callerName.ifBlank { "SHONGI Member" })
+            .setContentText(kindLabel)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setAutoCancel(true)
+            .setTimeoutAfter(45_000L)
+            .setVibrate(longArrayOf(0L, 600L, 400L, 600L))
+            .setContentIntent(openPending)
+            .addAction(0, "Decline", declinePending)
+            .addAction(0, "Answer", answerPending)
+
+        val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(callNotificationId(callId), builder.build())
+    }
+
+    fun cancelIncomingCallNotification(context: Context, callId: String) {
+        runCatching {
+            val manager = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.cancel(callNotificationId(callId))
+        }
+    }
+
+    private fun callNotificationId(callId: String): Int = ("call_notif_$callId").hashCode()
+
+    @SuppressLint("MissingPermission")
     fun showMessageNotification(
         context: Context,
         conversationId: String?,
@@ -115,7 +198,7 @@ object MessageNotificationTracker {
 
         val pendingIntent = PendingIntent.getActivity(
             appContext,
-            (conversationId ?: "siamchat").hashCode(),
+            (conversationId ?: "shongi").hashCode(),
             tapIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -169,13 +252,13 @@ object MessageNotificationTracker {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val body = if (prefs.showNotificationPreview) {
-            "SiamChat message notifications are working on this device."
+            "SHONGI message and call notifications are working on this device."
         } else {
             "New message alert preview is hidden."
         }
         val builder = NotificationCompat.Builder(appContext, channelId)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("SiamChat Alerts Active")
+            .setContentTitle("SHONGI Alerts Active")
             .setContentText(body)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setAutoCancel(true)

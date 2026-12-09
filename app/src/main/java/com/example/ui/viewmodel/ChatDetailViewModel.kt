@@ -18,6 +18,11 @@ import com.example.data.repository.ChatRepository
 import com.example.data.repository.MediaCategory
 import com.example.data.repository.StorageRepository
 import com.example.data.repository.UploadState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -126,6 +131,8 @@ class ChatDetailViewModel(
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
     private val _appPreferences = MutableStateFlow(AppPreferences())
+    private var lastTypingSentAtMs: Long = 0L
+    private var typingClearJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -154,6 +161,33 @@ class ChatDetailViewModel(
                     chatRepository.markConversationRead(conv, unread, sendReadReceipts = prefs.readReceiptsEnabled)
                 }
             }
+        }
+    }
+
+    fun onComposerTextChanged(text: String) {
+        if (_editingMessage.value != null) return
+        val isNonBlank = text.isNotBlank()
+        typingClearJob?.cancel()
+        if (!isNonBlank) {
+            if (lastTypingSentAtMs != 0L) {
+                lastTypingSentAtMs = 0L
+                viewModelScope.launch {
+                    chatRepository.setTypingStatus(conversationId, false)
+                }
+            }
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (now - lastTypingSentAtMs >= 2500L) {
+            lastTypingSentAtMs = now
+            viewModelScope.launch {
+                chatRepository.setTypingStatus(conversationId, true)
+            }
+        }
+        typingClearJob = viewModelScope.launch {
+            delay(3200L)
+            lastTypingSentAtMs = 0L
+            chatRepository.setTypingStatus(conversationId, false)
         }
     }
 
@@ -221,6 +255,8 @@ class ChatDetailViewModel(
         }
 
         val reply = _replyingTo.value
+        typingClearJob?.cancel()
+        lastTypingSentAtMs = 0L
         viewModelScope.launch {
             val conv = resolveConversationOrNotify()
             if (conv == null) {
@@ -436,6 +472,17 @@ class ChatDetailViewModel(
 
     fun clearStatusMessage() {
         _statusMessage.value = null
+    }
+
+    override fun onCleared() {
+        typingClearJob?.cancel()
+        if (lastTypingSentAtMs != 0L) {
+            lastTypingSentAtMs = 0L
+            CoroutineScope(NonCancellable + Dispatchers.IO).launch {
+                chatRepository.setTypingStatus(conversationId, false)
+            }
+        }
+        super.onCleared()
     }
 
     private companion object {

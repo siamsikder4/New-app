@@ -47,10 +47,12 @@ import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -63,6 +65,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -70,6 +73,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -80,6 +84,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -90,6 +96,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.model.CallType
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.data.repository.ChatRepository
@@ -102,6 +109,8 @@ import com.example.ui.components.LoadingScreenState
 import com.example.ui.components.ReportUserDialog
 import com.example.ui.components.UserAvatar
 import com.example.ui.theme.OliveAccentDeep
+import com.example.ui.theme.OliveHeaderGreen
+import com.example.ui.theme.WarmButterGold
 import com.example.ui.theme.WarmSandCard
 import com.example.ui.viewmodel.ChatDetailViewModel
 import com.example.ui.viewmodel.MainViewModel
@@ -112,15 +121,20 @@ import java.util.UUID
 @Composable
 fun PeopleDiscoverScreen(
     viewModel: MainViewModel,
+    currentUser: UserProfile,
     onOpenConversation: (String) -> Unit,
     onOpenUserProfile: (String) -> Unit,
+    onStartCall: (UserProfile, CallType) -> Unit = { _, _ -> },
     onCreateGroup: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val query by viewModel.userSearchQuery.collectAsStateWithLifecycle()
     val usersState by viewModel.discoveredUsers.collectAsStateWithLifecycle()
+    val connectedFriends by viewModel.connectedFriends.collectAsStateWithLifecycle()
     val contactMatches by viewModel.contactMatches.collectAsStateWithLifecycle()
+    val mutualMatchUids by viewModel.mutualMatchUids.collectAsStateWithLifecycle()
+    val activeStories by viewModel.activeStories.collectAsStateWithLifecycle()
     val likedByMeUids by viewModel.likedByMeUids.collectAsStateWithLifecycle()
     val actionMessage by viewModel.actionMessage.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -142,6 +156,32 @@ fun PeopleDiscoverScreen(
         }
     }
 
+    val onlineFriends = remember(connectedFriends) {
+        val nowMs = System.currentTimeMillis()
+        connectedFriends.filter { it.isEffectivelyOnline(nowMs) }
+    }
+    val cleanQuery = query.trim().removePrefix("@")
+    val isSearchActive = cleanQuery.length >= 2
+
+    val openChatWithUser: (UserProfile) -> Unit = { target ->
+        if (!isOpeningChat) {
+            isOpeningChat = true
+            scope.launch {
+                viewModel.openDirectChat(target)
+                    .onSuccess { convId ->
+                        isOpeningChat = false
+                        onOpenConversation(convId)
+                    }
+                    .onFailure { err ->
+                        isOpeningChat = false
+                        snackbarHostState.showSnackbar(
+                            err.localizedMessage ?: "Failed to start chat"
+                        )
+                    }
+            }
+        }
+    }
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { innerPadding ->
@@ -151,210 +191,478 @@ fun PeopleDiscoverScreen(
                 .padding(innerPadding),
             contentAlignment = Alignment.TopCenter
         ) {
-            Column(
+            LazyColumn(
                 modifier = Modifier
-                    .widthIn(max = 720.dp)
-                    .fillMaxSize()
+                    .widthIn(max = 740.dp)
+                    .fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Discover",
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    OutlinedButton(
-                        onClick = onCreateGroup,
-                        shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier.testTag("discover_create_group_button")
+                // Hero Greeting & Live Stats Card
+                item(key = "home_hero", contentType = "home_hero") {
+                    Surface(
+                        shape = RoundedCornerShape(26.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        color = Color.Transparent
                     ) {
-                        Icon(Icons.Rounded.GroupAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("New Group")
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(26.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(OliveHeaderGreen, OliveAccentDeep)
+                                    )
+                                )
+                                .padding(18.dp)
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    UserAvatar(
+                                        photoUrl = currentUser.photoUrl,
+                                        displayName = currentUser.displayName,
+                                        size = 54.dp,
+                                        isOnline = currentUser.isEffectivelyOnline()
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "SHONGI Home",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = WarmButterGold,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Hi, ${currentUser.displayName.substringBefore(" ")}",
+                                            style = MaterialTheme.typography.headlineSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "@${currentUser.username}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color.White.copy(alpha = 0.8f)
+                                        )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = Color.White.copy(alpha = 0.16f),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .clickable(onClick = onCreateGroup)
+                                            .testTag("discover_create_group_button")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.GroupAdd,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = "Group",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = Color.White,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    HomeHeroStatPill(
+                                        count = connectedFriends.size.toString(),
+                                        label = "Friends",
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    HomeHeroStatPill(
+                                        count = onlineFriends.size.toString(),
+                                        label = "Online Now",
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    HomeHeroStatPill(
+                                        count = activeStories.size.toString(),
+                                        label = "24h Stories",
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = viewModel::searchUsers,
-                    placeholder = { Text("Search by @username...") },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    trailingIcon = {
-                        if (query.isNotEmpty()) {
-                            IconButton(onClick = { viewModel.searchUsers("") }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Clear search")
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(22.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
-                        .testTag("discover_search_input")
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .clickable {
-                            val granted = ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.READ_CONTACTS
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (granted) {
-                                viewModel.matchContactsWithRegisteredUsers(context)
-                            } else {
-                                showContactsConsentDialog = true
-                            }
-                        }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                // Explicit @username Search Card
+                item(key = "home_search", contentType = "home_search") {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Contacts,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Text(
-                                text = "Discover from Contacts",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold
+                                text = "FIND FRIENDS BY USERNAME",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = OliveAccentDeep
                             )
-                            Text(
-                                text = "Matches locally on-device with permission",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                when (val state = usersState) {
-                    is UiState.Loading -> LoadingScreenState("Searching registered users...")
-                    is UiState.Error -> ErrorScreenState(state.message) { viewModel.searchUsers(query) }
-                    is UiState.Success -> {
-                        val list = state.data
-                        if (list.isEmpty() && contactMatches.isEmpty()) {
-                            Column(
+                            OutlinedTextField(
+                                value = query,
+                                onValueChange = viewModel::searchUsers,
+                                placeholder = { Text("Enter @username to connect...") },
+                                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                trailingIcon = {
+                                    if (query.isNotEmpty()) {
+                                        IconButton(onClick = { viewModel.searchUsers("") }) {
+                                            Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                                        }
+                                    }
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(18.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                ),
                                 modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(32.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center
+                                    .fillMaxWidth()
+                                    .testTag("discover_search_input")
+                            )
+                            if (cleanQuery.isNotEmpty() && cleanQuery.length < 2) {
+                                Text(
+                                    text = "Type at least 2 characters of their @username.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else if (cleanQuery.isEmpty()) {
+                                Text(
+                                    text = "New accounts stay private — search by exact @username or match contacts.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Search Results (only shown when user explicitly enters >= 2 chars)
+                if (isSearchActive) {
+                    when (val state = usersState) {
+                        is UiState.Loading -> item(key = "search_loading", contentType = "status") {
+                            LoadingScreenState("Searching @$cleanQuery...")
+                        }
+                        is UiState.Error -> item(key = "search_error", contentType = "status") {
+                            ErrorScreenState(state.message) { viewModel.searchUsers(query) }
+                        }
+                        is UiState.Success -> {
+                            val list = state.data
+                            if (list.isEmpty()) {
+                                item(key = "search_empty", contentType = "status") {
+                                    Surface(
+                                        shape = RoundedCornerShape(20.dp),
+                                        color = WarmSandCard.copy(alpha = 0.65f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(22.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Text(
+                                                text = "No user found matching \"@$cleanQuery\"",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                textAlign = TextAlign.Center
+                                            )
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text(
+                                                text = "Check the exact username spelling and try again.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                item(key = "search_header", contentType = "section_header") {
+                                    Text(
+                                        text = "SEARCH RESULTS (${list.size})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 4.dp)
+                                    )
+                                }
+                                items(
+                                    items = list,
+                                    key = { "search_${it.uid}" },
+                                    contentType = { "friend_card" }
+                                ) { user ->
+                                    FriendConnectionCard(
+                                        user = user,
+                                        isLiked = likedByMeUids.contains(user.uid),
+                                        isMutualMatch = mutualMatchUids.contains(user.uid),
+                                        onToggleLike = { viewModel.toggleLikeUser(user) },
+                                        onViewProfile = { onOpenUserProfile(user.uid) },
+                                        onStartChat = { openChatWithUser(user) },
+                                        onVoiceCall = { onStartCall(user, CallType.VOICE) },
+                                        onVideoCall = { onStartCall(user, CallType.VIDEO) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Quick Actions: Contacts & Create Group
+                item(key = "quick_actions", contentType = "quick_actions") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = WarmSandCard,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(20.dp))
+                                .clickable {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.READ_CONTACTS
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) {
+                                        viewModel.matchContactsWithRegisteredUsers(context)
+                                    } else {
+                                        showContactsConsentDialog = true
+                                    }
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Contacts,
+                                    contentDescription = null,
+                                    tint = OliveAccentDeep,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        text = "Contacts",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = OliveAccentDeep
+                                    )
+                                    Text(
+                                        text = "Match saved names",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = OliveAccentDeep.copy(alpha = 0.8f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(20.dp))
+                                .clickable(onClick = onCreateGroup)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Group,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        text = "New Group",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Chat with friends",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Online Friends Strip
+                if (onlineFriends.isNotEmpty()) {
+                    item(key = "online_friends_strip", contentType = "online_strip") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "ONLINE FRIENDS (${onlineFriends.size})",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = OliveAccentDeep,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                items(
+                                    items = onlineFriends,
+                                    key = { "online_${it.uid}" },
+                                    contentType = { "online_friend_chip" }
+                                ) { friend ->
+                                    Surface(
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                                        modifier = Modifier
+                                            .width(104.dp)
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .clickable { openChatWithUser(friend) }
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(10.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            UserAvatar(
+                                                photoUrl = friend.photoUrl,
+                                                displayName = friend.displayName,
+                                                size = 48.dp,
+                                                isOnline = true
+                                            )
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(
+                                                text = friend.displayName.substringBefore(" "),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "Tap to chat",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Contact Matches Section
+                if (contactMatches.isNotEmpty()) {
+                    item(key = "contacts_header", contentType = "section_header") {
+                        Text(
+                            text = "FROM YOUR CONTACTS (${contactMatches.size})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                    }
+                    items(
+                        items = contactMatches,
+                        key = { "c_${it.uid}" },
+                        contentType = { "friend_card" }
+                    ) { user ->
+                        FriendConnectionCard(
+                            user = user,
+                            isLiked = likedByMeUids.contains(user.uid),
+                            isMutualMatch = mutualMatchUids.contains(user.uid),
+                            onToggleLike = { viewModel.toggleLikeUser(user) },
+                            onViewProfile = { onOpenUserProfile(user.uid) },
+                            onStartChat = { openChatWithUser(user) },
+                            onVoiceCall = { onStartCall(user, CallType.VOICE) },
+                            onVideoCall = { onStartCall(user, CallType.VIDEO) }
+                        )
+                    }
+                }
+
+                // Connected Friends Section (DM peers + mutual matches + contacts — never random strangers)
+                item(key = "friends_header", contentType = "section_header") {
+                    Text(
+                        text = if (connectedFriends.isEmpty()) "YOUR CIRCLE" else "YOUR FRIENDS (${connectedFriends.size})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                }
+
+                if (connectedFriends.isEmpty()) {
+                    item(key = "friends_empty", contentType = "empty_friends") {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(26.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Text(
                                     text = stringResource(R.string.empty_search_title),
                                     style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center
                                 )
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(
-                                    text = stringResource(R.string.empty_search_subtitle),
+                                    text = "Search a friend's exact @username above or match your contacts. People you chat with or match with appear here automatically, and can view your stories.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center
                                 )
                             }
-                        } else {
-                            LazyColumn(
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                if (contactMatches.isNotEmpty()) {
-                                    item {
-                                        Text(
-                                            text = "FROM YOUR CONTACTS",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                    items(contactMatches, key = { "c_${it.uid}" }) { user ->
-                                        UserDirectoryRow(
-                                            user = user,
-                                            isLiked = likedByMeUids.contains(user.uid),
-                                            onToggleLike = { viewModel.toggleLikeUser(user) },
-                                            onViewProfile = { onOpenUserProfile(user.uid) },
-                                            onStartChat = {
-                                                if (!isOpeningChat) {
-                                                    isOpeningChat = true
-                                                    scope.launch {
-                                                        viewModel.openDirectChat(user)
-                                                            .onSuccess { convId ->
-                                                                isOpeningChat = false
-                                                                onOpenConversation(convId)
-                                                            }
-                                                            .onFailure { err ->
-                                                                isOpeningChat = false
-                                                                snackbarHostState.showSnackbar(
-                                                                    err.localizedMessage ?: "Failed to start chat"
-                                                                )
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        )
-                                    }
-                                }
-
-                                if (list.isNotEmpty()) {
-                                    item {
-                                        Text(
-                                            text = "REGISTERED USERS",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                    items(list, key = { it.uid }) { user ->
-                                        UserDirectoryRow(
-                                            user = user,
-                                            isLiked = likedByMeUids.contains(user.uid),
-                                            onToggleLike = { viewModel.toggleLikeUser(user) },
-                                            onViewProfile = { onOpenUserProfile(user.uid) },
-                                            onStartChat = {
-                                                if (!isOpeningChat) {
-                                                    isOpeningChat = true
-                                                    scope.launch {
-                                                        viewModel.openDirectChat(user)
-                                                            .onSuccess { convId ->
-                                                                isOpeningChat = false
-                                                                onOpenConversation(convId)
-                                                            }
-                                                            .onFailure { err ->
-                                                                isOpeningChat = false
-                                                                snackbarHostState.showSnackbar(
-                                                                    err.localizedMessage ?: "Failed to start chat"
-                                                                )
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        )
-                                    }
-                                }
-                            }
                         }
+                    }
+                } else {
+                    items(
+                        items = connectedFriends,
+                        key = { "friend_${it.uid}" },
+                        contentType = { "friend_card" }
+                    ) { user ->
+                        FriendConnectionCard(
+                            user = user,
+                            isLiked = likedByMeUids.contains(user.uid),
+                            isMutualMatch = mutualMatchUids.contains(user.uid),
+                            onToggleLike = { viewModel.toggleLikeUser(user) },
+                            onViewProfile = { onOpenUserProfile(user.uid) },
+                            onStartChat = { openChatWithUser(user) },
+                            onVoiceCall = { onStartCall(user, CallType.VOICE) },
+                            onVideoCall = { onStartCall(user, CallType.VIDEO) }
+                        )
                     }
                 }
             }
@@ -367,7 +675,7 @@ fun PeopleDiscoverScreen(
             title = { Text("Contacts Privacy Notice") },
             text = {
                 Text(
-                    "SHONGI reads contact display names locally on your device only to match with already-registered SHONGI users. Your address book is never uploaded or stored on our servers."
+                    "SHONGI reads contact display names locally on your device only to match with already-registered SHONGI @usernames. Your address book is never uploaded or stored on our servers."
                 )
             },
             confirmButton = {
@@ -388,87 +696,186 @@ fun PeopleDiscoverScreen(
 }
 
 @Composable
-private fun UserDirectoryRow(
+private fun HomeHeroStatPill(
+    count: String,
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = Color.White.copy(alpha = 0.14f),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = count,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.85f),
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun FriendConnectionCard(
     user: UserProfile,
     isLiked: Boolean,
+    isMutualMatch: Boolean,
     onToggleLike: () -> Unit,
     onViewProfile: () -> Unit,
     onStartChat: () -> Unit,
+    onVoiceCall: () -> Unit,
+    onVideoCall: () -> Unit,
 ) {
+    val isOnline = user.isEffectivelyOnline()
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(22.dp))
             .clickable(onClick = onViewProfile)
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            UserAvatar(
-                photoUrl = user.photoUrl,
-                displayName = user.displayName,
-                size = 50.dp,
-                isOnline = user.online
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                val title = buildString {
-                    append(user.displayName)
-                    if (user.age != null && user.age in 18..120) append(", ${user.age}")
-                }
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                UserAvatar(
+                    photoUrl = user.photoUrl,
+                    displayName = user.displayName,
+                    size = 52.dp,
+                    isOnline = isOnline
                 )
-                Text(
-                    text = buildString {
-                        append("@${user.username}")
-                        if (user.city.isNotBlank()) append(" • ${user.city}")
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            IconButton(
-                onClick = onToggleLike,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(
-                        if (isLiked) MaterialTheme.colorScheme.errorContainer
-                        else MaterialTheme.colorScheme.surfaceVariant
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    val title = buildString {
+                        append(user.displayName)
+                        if (user.age != null && user.age in 18..120) append(", ${user.age}")
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (isMutualMatch) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = WarmSandCard
+                            ) {
+                                Text(
+                                    text = "Match",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = OliveAccentDeep,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = buildString {
+                            append("@${user.username}")
+                            if (user.city.isNotBlank()) append(" • ${user.city}")
+                            append(" • ")
+                            append(ChatDateFormatter.formatLastSeen(isOnline, user.lastSeen))
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isOnline) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    .testTag("like_user_${user.uid}")
-            ) {
-                Icon(
-                    imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
-                    contentDescription = if (isLiked) "Unlike ${user.displayName}" else "Like ${user.displayName}",
-                    tint = if (isLiked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                }
+                IconButton(
+                    onClick = onToggleLike,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .background(
+                            if (isLiked) MaterialTheme.colorScheme.errorContainer
+                            else MaterialTheme.colorScheme.surfaceVariant
+                        )
+                        .testTag("like_user_${user.uid}")
+                ) {
+                    Icon(
+                        imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                        contentDescription = if (isLiked) "Unlike ${user.displayName}" else "Like ${user.displayName}",
+                        tint = if (isLiked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
-            Spacer(modifier = Modifier.width(6.dp))
-            IconButton(
-                onClick = onStartChat,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer)
-                    .testTag("start_chat_${user.uid}")
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.Chat,
-                    contentDescription = "Message ${user.displayName}",
-                    tint = MaterialTheme.colorScheme.primary
-                )
+                Button(
+                    onClick = onStartChat,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1.4f)
+                        .height(42.dp)
+                        .testTag("start_chat_${user.uid}")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Chat,
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Chat", style = MaterialTheme.typography.labelLarge)
+                }
+                OutlinedButton(
+                    onClick = onVoiceCall,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(42.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Call,
+                        contentDescription = "Voice call ${user.displayName}",
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Voice", style = MaterialTheme.typography.labelMedium)
+                }
+                OutlinedButton(
+                    onClick = onVideoCall,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(42.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Videocam,
+                        contentDescription = "Video call ${user.displayName}",
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Video", style = MaterialTheme.typography.labelMedium)
+                }
             }
         }
     }
@@ -483,7 +890,9 @@ fun CreateGroupScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val connectedFriends by viewModel.connectedFriends.collectAsStateWithLifecycle()
     val usersState by viewModel.discoveredUsers.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.userSearchQuery.collectAsStateWithLifecycle()
     val uploadState by viewModel.avatarUploadState.collectAsStateWithLifecycle()
 
     val tempGroupId = remember { UUID.randomUUID().toString() }
@@ -579,7 +988,18 @@ fun CreateGroupScreen(
                     LinearProgressIndicator(progress = { upload.fraction }, modifier = Modifier.fillMaxWidth())
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = viewModel::searchUsers,
+                    placeholder = { Text("Search friend by @username...") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
                 Text(
                     text = "Select members (${selectedUids.size} selected)",
                     style = MaterialTheme.typography.titleSmall,
@@ -588,12 +1008,28 @@ fun CreateGroupScreen(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 Box(modifier = Modifier.weight(1f)) {
-                    when (val state = usersState) {
-                        is UiState.Loading -> LoadingScreenState()
-                        is UiState.Error -> ErrorScreenState(state.message)
-                        is UiState.Success -> {
+                    val searchedList = (usersState as? UiState.Success)?.data.orEmpty()
+                    val candidateList = remember(connectedFriends, searchedList) {
+                        (searchedList + connectedFriends).distinctBy { it.uid }
+                    }
+                    when {
+                        usersState is UiState.Loading -> LoadingScreenState()
+                        candidateList.isEmpty() -> {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Search by @username above to add members.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                        else -> {
                             LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(state.data, key = { it.uid }) { user ->
+                                items(candidateList, key = { it.uid }, contentType = { "member_pick" }) { user ->
                                     val checked = selectedUids.contains(user.uid)
                                     Surface(
                                         shape = RoundedCornerShape(16.dp),
@@ -688,7 +1124,9 @@ fun GroupInfoScreen(
     val scope = rememberCoroutineScope()
     val convState by detailViewModel.conversation.collectAsStateWithLifecycle()
     val memberProfiles by detailViewModel.memberProfiles.collectAsStateWithLifecycle()
+    val connectedFriends by mainViewModel.connectedFriends.collectAsStateWithLifecycle()
     val discoveredState by mainViewModel.discoveredUsers.collectAsStateWithLifecycle()
+    val searchQuery by mainViewModel.userSearchQuery.collectAsStateWithLifecycle()
     val uploadState by detailViewModel.uploadState.collectAsStateWithLifecycle()
     val statusMessage by detailViewModel.statusMessage.collectAsStateWithLifecycle()
 
@@ -848,7 +1286,7 @@ fun GroupInfoScreen(
                                 photoUrl = profile?.photoUrl,
                                 displayName = profile?.displayName ?: uid,
                                 size = 44.dp,
-                                isOnline = profile?.online == true
+                                isOnline = profile?.isEffectivelyOnline() == true
                             )
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -912,33 +1350,45 @@ fun GroupInfoScreen(
 
     if (showAddMemberDialog) {
         val conv = (convState as? UiState.Success)?.data
-        val candidates = (discoveredState as? UiState.Success)?.data
-            ?.filter { user -> conv?.participantUids?.contains(user.uid) == false }
-            .orEmpty()
+        val candidates = remember(connectedFriends, discoveredState, conv?.participantUids) {
+            val searched = (discoveredState as? UiState.Success)?.data.orEmpty()
+            (searched + connectedFriends)
+                .distinctBy { it.uid }
+                .filter { user -> conv?.participantUids?.contains(user.uid) == false }
+        }
         AlertDialog(
             onDismissRequest = { showAddMemberDialog = false },
             title = { Text("Add Member") },
             text = {
-                if (candidates.isEmpty()) {
-                    Text("No other registered users available to add.")
-                } else {
-                    LazyColumn(modifier = Modifier.height(260.dp)) {
-                        items(candidates, key = { it.uid }) { user ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        detailViewModel.addMember(user)
-                                        showAddMemberDialog = false
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = mainViewModel::searchUsers,
+                        placeholder = { Text("Search @username...") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (candidates.isEmpty()) {
+                        Text("Search by @username above to add someone.")
+                    } else {
+                        LazyColumn(modifier = Modifier.height(220.dp)) {
+                            items(candidates, key = { it.uid }) { user ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            detailViewModel.addMember(user)
+                                            showAddMemberDialog = false
+                                        }
+                                        .padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    UserAvatar(user.photoUrl, user.displayName, size = 38.dp)
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column {
+                                        Text(user.displayName, style = MaterialTheme.typography.titleSmall)
+                                        Text("@${user.username}", style = MaterialTheme.typography.bodySmall)
                                     }
-                                    .padding(vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                UserAvatar(user.photoUrl, user.displayName, size = 38.dp)
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column {
-                                    Text(user.displayName, style = MaterialTheme.typography.titleSmall)
-                                    Text("@${user.username}", style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                         }
@@ -1036,11 +1486,12 @@ fun UserProfileViewScreen(
                     .padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                val userOnline = user.isEffectivelyOnline()
                 UserAvatar(
                     photoUrl = user.photoUrl,
                     displayName = user.displayName,
                     size = 104.dp,
-                    isOnline = user.online
+                    isOnline = userOnline
                 )
                 Spacer(modifier = Modifier.height(16.dp))
                 Text(
@@ -1076,9 +1527,9 @@ fun UserProfileViewScreen(
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = ChatDateFormatter.formatLastSeen(user.online, user.lastSeen),
+                    text = ChatDateFormatter.formatLastSeen(userOnline, user.lastSeen),
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (user.online) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (userOnline) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if (user.bio.isNotBlank()) {
                     Spacer(modifier = Modifier.height(16.dp))

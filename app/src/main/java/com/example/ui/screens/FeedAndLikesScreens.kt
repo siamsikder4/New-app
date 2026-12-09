@@ -94,6 +94,7 @@ import com.example.data.model.FeedPost
 import com.example.data.model.UserLike
 import com.example.data.model.UserProfile
 import com.example.ui.components.AnimatedChatImage
+import com.example.ui.components.ChatDateFormatter
 import com.example.ui.components.FullScreenImageDialog
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VaporizeContainer
@@ -102,9 +103,6 @@ import com.example.ui.theme.OliveHeaderGreen
 import com.example.ui.theme.WarmSandCard
 import com.example.ui.viewmodel.MainViewModel
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 private val FEED_CATEGORIES = listOf("All", "Life", "Travel", "Technology", "Photography", "Music")
 
@@ -176,7 +174,7 @@ fun FeedScreen(
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
-                            text = "Moments shared on SHONGI",
+                            text = "Moments from you & your friends",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -257,14 +255,14 @@ fun FeedScreen(
                         }
                         Spacer(modifier = Modifier.height(16.dp))
                         Text(
-                            text = if (selectedCategory == "All") "No posts yet" else "No $selectedCategory posts yet",
+                            text = if (selectedCategory == "All") "No posts from friends yet" else "No $selectedCategory posts yet",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Share your travel notes, favorite photos, or thoughts with everyone on SHONGI.",
+                            text = "Share your travel notes, photos, or thoughts with your friends on SHONGI.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
@@ -285,7 +283,11 @@ fun FeedScreen(
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(displayedPosts, key = { it.id }) { post ->
+                        items(
+                            items = displayedPosts,
+                            key = { it.id },
+                            contentType = { "feed_post" }
+                        ) { post ->
                             FeedPostCard(
                                 post = post,
                                 currentUserId = currentUser.uid,
@@ -358,8 +360,7 @@ fun FeedPostCard(
         label = "post_heart_scale"
     )
     val dateLabel = remember(post.createdAt) {
-        val date = post.createdAt?.toDate() ?: Date()
-        SimpleDateFormat("MMM dd, yyyy", Locale.getDefault()).format(date)
+        ChatDateFormatter.formatPostDate(post.createdAt)
     }
 
     VaporizeContainer(
@@ -942,7 +943,11 @@ fun LikesScreen(
                             LazyRow(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                items(mutualMatchUids.toList(), key = { "match_$it" }) { uid ->
+                                items(
+                                    items = mutualMatchUids.toList(),
+                                    key = { "match_$it" },
+                                    contentType = { "mutual_match" }
+                                ) { uid ->
                                     val peer = resolveLikePeerProfile(uid, userLikes, peerProfiles, currentUser.uid)
                                     Surface(
                                         shape = RoundedCornerShape(20.dp),
@@ -961,7 +966,7 @@ fun LikesScreen(
                                                 photoUrl = peer.photoUrl,
                                                 displayName = peer.displayName,
                                                 size = 64.dp,
-                                                isOnline = peer.online
+                                                isOnline = peer.isEffectivelyOnline()
                                             )
                                             Spacer(modifier = Modifier.height(8.dp))
                                             Text(
@@ -1083,7 +1088,11 @@ fun LikesScreen(
                         }
                     }
                 } else {
-                    items(currentList, key = { it.id }) { like ->
+                    items(
+                        items = currentList,
+                        key = { it.id },
+                        contentType = { "like_row" }
+                    ) { like ->
                         val peerUid = if (selectedTab == 0) like.fromUid else like.toUid
                         val peer = resolveLikePeerProfile(peerUid, userLikes, peerProfiles, currentUser.uid)
                         val isMatch = mutualMatchUids.contains(peerUid)
@@ -1108,7 +1117,7 @@ fun LikesScreen(
                                     photoUrl = peer.photoUrl,
                                     displayName = peer.displayName,
                                     size = 52.dp,
-                                    isOnline = peer.online
+                                    isOnline = peer.isEffectivelyOnline()
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {

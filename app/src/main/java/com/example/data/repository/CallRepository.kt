@@ -7,6 +7,7 @@ import com.example.data.firebase.handleFirestoreError
 import com.example.data.model.CallAudioFrame
 import com.example.data.model.CallStatus
 import com.example.data.model.CallType
+import com.example.data.model.CallVideoFrame
 import com.example.data.model.UserProfile
 import com.example.data.model.VoiceCallSession
 import com.google.firebase.Firebase
@@ -232,6 +233,44 @@ class CallRepository(
                 emit(emptyList())
             }
 
+    suspend fun sendVideoFrame(
+        call: VoiceCallSession,
+        seq: Int,
+        encodedBase64: String,
+    ) {
+        val uid = auth.currentUser?.uid ?: return
+        val frameRef = db.collection("calls").document(call.id)
+            .collection("videoFrames").document(uid)
+        try {
+            frameRef.set(
+                mapOf(
+                    "participantUids" to call.participantUids,
+                    "senderId" to uid,
+                    "seq" to seq,
+                    "data" to encodedBase64,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+    }
+
+    fun observeRemoteVideoFrame(callId: String, currentUid: String): Flow<CallVideoFrame?> =
+        db.collection("calls").document(callId).collection("videoFrames")
+            .whereArrayContains("participantUids", currentUid)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(CallVideoFrame::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .filter { it.senderId != currentUid && it.data.isNotBlank() }
+                    .maxByOrNull { it.seq }
+            }
+            .catch { error ->
+                if (error is CancellationException) throw error
+                emit(null)
+            }
+
     suspend fun cleanupCallFrames(callId: String, currentUid: String) {
         runCatching {
             val snap = db.collection("calls").document(callId)
@@ -240,6 +279,14 @@ class CallRepository(
                 .get()
                 .await()
             snap.documents.forEach { it.reference.delete().await() }
+        }
+        runCatching {
+            val vSnap = db.collection("calls").document(callId)
+                .collection("videoFrames")
+                .whereArrayContains("participantUids", currentUid)
+                .get()
+                .await()
+            vSnap.documents.forEach { it.reference.delete().await() }
         }
     }
 }

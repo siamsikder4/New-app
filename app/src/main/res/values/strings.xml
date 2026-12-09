@@ -4,6 +4,8 @@
     <string name="notification_channel_direct_name">Direct Messages</string>
     <string name="notification_channel_group_id">siamchat_group_messages</string>
     <string name="notification_channel_group_name">Group Messages</string>
+    <string name="notification_channel_calls_id">shongi_incoming_calls</string>
+    <string name="notification_channel_calls_name">Incoming Calls</string>
     <string name="notification_channel_sync_id">siamchat_sync_status</string>
     <string name="notification_channel_sync_name">Live Message Sync</string>
     <string name="sign_in_with_google">Continue with Google</string>

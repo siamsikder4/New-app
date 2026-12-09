@@ -2,13 +2,11 @@ package com.example.notifications
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.os.Build
 import android.util.Log
-import androidx.core.app.NotificationCompat
-import com.example.MainActivity
 import com.example.R
 import com.example.data.repository.AuthRepository
 import com.google.firebase.Firebase
@@ -41,6 +39,22 @@ class SiamChatMessagingService : FirebaseMessagingService() {
         createNotificationChannels(applicationContext)
 
         val data = message.data
+        val payloadType = data["type"]?.lowercase()
+        val callId = data["callId"]
+        if (payloadType == "call" || !callId.isNullOrBlank()) {
+            val callerName = data["callerName"] ?: message.notification?.title ?: "SHONGI Member"
+            val isVideo = data["callType"].equals("VIDEO", ignoreCase = true)
+            if (!callId.isNullOrBlank()) {
+                MessageNotificationTracker.showIncomingCallNotification(
+                    context = applicationContext,
+                    callId = callId,
+                    callerName = callerName,
+                    isVideo = isVideo,
+                )
+            }
+            return
+        }
+
         val conversationId = data["conversationId"]
         val chatType = data["conversationType"] ?: "DIRECT"
         val title = message.notification?.title ?: data["title"] ?: getString(R.string.app_name)
@@ -63,8 +77,10 @@ class SiamChatMessagingService : FirebaseMessagingService() {
     }
 
     companion object {
-        private const val TAG = "SiamChatFCM"
+        private const val TAG = "ShongiFCM"
         const val EXTRA_CONVERSATION_ID = "extra_conversation_id"
+        const val EXTRA_CALL_ID = "extra_call_id"
+        const val EXTRA_CALL_ACTION = "extra_call_action"
 
         fun createNotificationChannels(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -83,16 +99,27 @@ class SiamChatMessagingService : FirebaseMessagingService() {
                 ).apply {
                     enableVibration(true)
                 }
-                val syncChannel = NotificationChannel(
-                    context.getString(R.string.notification_channel_sync_id),
-                    context.getString(R.string.notification_channel_sync_name),
-                    NotificationManager.IMPORTANCE_MIN
+                val ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                val ringtoneAttrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                val callsChannel = NotificationChannel(
+                    context.getString(R.string.notification_channel_calls_id),
+                    context.getString(R.string.notification_channel_calls_name),
+                    NotificationManager.IMPORTANCE_HIGH
                 ).apply {
-                    setShowBadge(false)
+                    setSound(ringtoneUri, ringtoneAttrs)
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0L, 600L, 400L, 600L)
                 }
                 manager.createNotificationChannel(directChannel)
                 manager.createNotificationChannel(groupChannel)
-                manager.createNotificationChannel(syncChannel)
+                manager.createNotificationChannel(callsChannel)
+                // Remove old persistent sync channel so "Listening for real-time messages" never appears
+                runCatching {
+                    manager.deleteNotificationChannel(context.getString(R.string.notification_channel_sync_id))
+                }
             }
         }
     }

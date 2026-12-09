@@ -2,9 +2,14 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
@@ -23,6 +28,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -44,6 +50,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
+import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
@@ -63,8 +70,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +81,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -88,8 +100,13 @@ import com.example.data.repository.CallRepository
 import com.example.media.VoiceCallEngine
 import com.example.ui.components.ChatDateFormatter
 import com.example.ui.components.UserAvatar
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -103,6 +120,8 @@ fun ActiveCallScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val call by callRepository.observeCall(callId).collectAsStateWithLifecycle(initialValue = null)
+    val remoteVideoFrame by callRepository.observeRemoteVideoFrame(callId, currentUserId)
+        .collectAsStateWithLifecycle(initialValue = null)
     val callEngine = remember(context) { VoiceCallEngine(context.applicationContext, callRepository) }
     val audioLevel by callEngine.audioLevel.collectAsStateWithLifecycle()
 
@@ -120,6 +139,7 @@ fun ActiveCallScreen(
     var isMuted by remember { mutableStateOf(false) }
     var isSpeakerOn by remember { mutableStateOf(false) }
     var isCameraEnabled by remember { mutableStateOf(false) }
+    var useFrontCamera by remember { mutableStateOf(true) }
     var elapsedSec by remember { mutableLongStateOf(0L) }
     var didStartSession by remember { mutableStateOf(false) }
 
@@ -227,6 +247,30 @@ fun ActiveCallScreen(
         }
     }
 
+    // Decode latest remote video frame off the main thread
+    val remoteVideoBitmap by produceState<ImageBitmap?>(
+        initialValue = null,
+        isVideoCall,
+        status,
+        remoteVideoFrame?.seq,
+        remoteVideoFrame?.data
+    ) {
+        val b64 = remoteVideoFrame?.data
+        if (!isVideoCall || status != CallStatus.ACTIVE || b64.isNullOrBlank()) {
+            value = null
+        } else {
+            val decoded = withContext(Dispatchers.Default) {
+                runCatching {
+                    val bytes = Base64.decode(b64, Base64.DEFAULT)
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                }.getOrNull()
+            }
+            if (decoded != null) {
+                value = decoded
+            }
+        }
+    }
+
     // Dynamic status background colors (Ringing / Active / Ended)
     val topBg by animateColorAsState(
         targetValue = when (status) {
@@ -281,7 +325,7 @@ fun ActiveCallScreen(
         label = "voice_aura"
     )
 
-    val peerName = currentCall?.peerName(currentUserId)?.ifBlank { "SiamChat User" } ?: "Connecting..."
+    val peerName = currentCall?.peerName(currentUserId)?.ifBlank { "SHONGI Member" } ?: "Connecting..."
     val peerPhoto = currentCall?.peerPhotoUrl(currentUserId)
     val statusText = when (status) {
         CallStatus.RINGING -> if (isCaller) "Ringing..." else "Incoming ${if (isVideoCall) "Video" else "Voice"} Call"
@@ -290,6 +334,7 @@ fun ActiveCallScreen(
         CallStatus.DECLINED -> "Call Declined"
         CallStatus.MISSED -> "No Answer"
     }
+    val hasRemoteVideo = isVideoCall && status == CallStatus.ACTIVE && remoteVideoBitmap != null
 
     Box(
         modifier = Modifier
@@ -325,6 +370,31 @@ fun ActiveCallScreen(
             )
         }
 
+        // Full-screen Remote Peer Video Feed when active video frames arrive
+        remoteVideoBitmap?.let { bmp ->
+            if (hasRemoteVideo) {
+                Image(
+                    bitmap = bmp,
+                    contentDescription = "Remote peer video",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.Black.copy(alpha = 0.46f),
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.6f)
+                                )
+                            )
+                        )
+                )
+            }
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -336,7 +406,7 @@ fun ActiveCallScreen(
             // Top encrypted status pill
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = Color.White.copy(alpha = 0.14f)
+                color = Color.Black.copy(alpha = 0.28f)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
@@ -350,82 +420,112 @@ fun ActiveCallScreen(
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = if (isVideoCall) "SiamChat Video Call" else "SiamChat Voice Call",
+                        text = if (isVideoCall) "SHONGI Video Call" else "SHONGI Voice Call",
                         style = MaterialTheme.typography.labelMedium,
                         color = Color.White.copy(alpha = 0.92f)
                     )
                 }
             }
 
-            // Center Avatar + Voice/Ringing Halo + Camera PiP
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.size(210.dp)
-                ) {
-                    if (status == CallStatus.RINGING) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val r1 = 56.dp.toPx() + ringPulse * 54.dp.toPx()
-                            val r2 = 56.dp.toPx() + ((ringPulse + 0.5f) % 1f) * 54.dp.toPx()
-                            drawCircle(
-                                color = Color.White.copy(alpha = (1f - ringPulse) * 0.35f),
-                                radius = r1
-                            )
-                            drawCircle(
-                                color = Color.White.copy(alpha = (1f - ((ringPulse + 0.5f) % 1f)) * 0.3f),
-                                radius = r2
-                            )
-                        }
-                    } else if (status == CallStatus.ACTIVE) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            drawCircle(
-                                color = Color.White.copy(alpha = 0.22f + audioLevel * 0.2f),
-                                radius = 64.dp.toPx() * voiceAuraScale
-                            )
-                        }
-                    }
-
-                    UserAvatar(
-                        photoUrl = peerPhoto,
-                        displayName = peerName,
-                        size = 124.dp,
-                        isOnline = status == CallStatus.ACTIVE
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(18.dp))
-
-                Text(
-                    text = peerName,
-                    style = MaterialTheme.typography.displaySmall,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color.Black.copy(alpha = 0.22f)
+            if (hasRemoteVideo) {
+                // Keep center completely clear for remote video; show compact bottom label above controls
+                Spacer(modifier = Modifier.weight(1f))
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(bottom = 14.dp)
                 ) {
                     Text(
-                        text = statusText,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.White.copy(alpha = 0.94f),
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                        text = peerName,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color.Black.copy(alpha = 0.34f)
+                    ) {
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            } else {
+                // Center Avatar + Voice/Ringing Halo
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.size(210.dp)
+                    ) {
+                        if (status == CallStatus.RINGING) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val r1 = 56.dp.toPx() + ringPulse * 54.dp.toPx()
+                                val r2 = 56.dp.toPx() + ((ringPulse + 0.5f) % 1f) * 54.dp.toPx()
+                                drawCircle(
+                                    color = Color.White.copy(alpha = (1f - ringPulse) * 0.35f),
+                                    radius = r1
+                                )
+                                drawCircle(
+                                    color = Color.White.copy(alpha = (1f - ((ringPulse + 0.5f) % 1f)) * 0.3f),
+                                    radius = r2
+                                )
+                            }
+                        } else if (status == CallStatus.ACTIVE) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                drawCircle(
+                                    color = Color.White.copy(alpha = 0.22f + audioLevel * 0.2f),
+                                    radius = 64.dp.toPx() * voiceAuraScale
+                                )
+                            }
+                        }
+
+                        UserAvatar(
+                            photoUrl = peerPhoto,
+                            displayName = peerName,
+                            size = 124.dp,
+                            isOnline = status == CallStatus.ACTIVE
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(18.dp))
+
+                    Text(
+                        text = peerName,
+                        style = MaterialTheme.typography.displaySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.Black.copy(alpha = 0.22f)
+                    ) {
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White.copy(alpha = 0.94f),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                        )
+                    }
                 }
             }
 
             // Bottom Glassmorphic Controls
             Surface(
                 shape = RoundedCornerShape(32.dp),
-                color = Color.Black.copy(alpha = 0.26f),
+                color = Color.Black.copy(alpha = 0.32f),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(32.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(32.dp))
             ) {
                 if (status == CallStatus.RINGING && !isCaller) {
                     Row(
@@ -552,18 +652,46 @@ fun ActiveCallScreen(
             }
         }
 
-        // Local CameraX PiP preview when video call camera is enabled
+        // Local CameraX PiP preview + live frame uplink when video call camera is enabled
         if (isVideoCall && isCameraEnabled && hasCameraPermission) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .windowInsetsPadding(WindowInsets.safeDrawing)
                     .padding(top = 64.dp, end = 20.dp)
-                    .size(width = 108.dp, height = 154.dp)
+                    .size(width = 112.dp, height = 160.dp)
                     .clip(RoundedCornerShape(20.dp))
-                    .border(2.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+                    .border(2.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(20.dp))
             ) {
-                LocalCameraPreviewBox(modifier = Modifier.fillMaxSize())
+                LocalCameraStreamBox(
+                    useFrontCamera = useFrontCamera,
+                    shouldStream = status == CallStatus.ACTIVE && currentCall != null,
+                    onFrameEncoded = { seq, b64 ->
+                        currentCall?.let { session ->
+                            scope.launch(Dispatchers.IO) {
+                                callRepository.sendVideoFrame(session, seq, b64)
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+                IconButton(
+                    onClick = { useFrontCamera = !useFrontCamera },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.52f))
+                        .testTag("switch_camera_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Cameraswitch,
+                        contentDescription = "Switch camera",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
     }
@@ -603,27 +731,113 @@ private fun CallControlButton(
 }
 
 @Composable
-private fun LocalCameraPreviewBox(modifier: Modifier = Modifier) {
+private fun LocalCameraStreamBox(
+    useFrontCamera: Boolean,
+    shouldStream: Boolean,
+    onFrameEncoded: (seq: Int, base64: String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val previewView = remember { PreviewView(context) }
+    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+    val latestShouldStream by rememberUpdatedState(shouldStream)
+    val latestOnFrameEncoded by rememberUpdatedState(onFrameEncoded)
+    val frameSeq = remember { AtomicInteger(0) }
+    val lastSentAtMs = remember { longArrayOf(0L) }
 
-    LaunchedEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, useFrontCamera) {
         val providerFuture = ProcessCameraProvider.getInstance(context)
-        providerFuture.addListener({
+        val executor = ContextCompat.getMainExecutor(context)
+        val listener = Runnable {
             runCatching {
                 val cameraProvider = providerFuture.get()
                 val preview = Preview.Builder().build().also {
                     it.surfaceProvider = previewView.surfaceProvider
                 }
+                val imageAnalysis = ImageAnalysis.Builder()
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                    .build()
+
+                imageAnalysis.setAnalyzer(analysisExecutor) { imageProxy ->
+                    try {
+                        val now = System.currentTimeMillis()
+                        if (!latestShouldStream || now - lastSentAtMs[0] < 220L) {
+                            return@setAnalyzer
+                        }
+                        lastSentAtMs[0] = now
+
+                        val rawBitmap = imageProxy.toBitmap()
+                        val rotation = imageProxy.imageInfo.rotationDegrees.toFloat()
+                        val rotated = if (rotation != 0f || useFrontCamera) {
+                            val matrix = Matrix().apply {
+                                if (rotation != 0f) postRotate(rotation)
+                                if (useFrontCamera) postScale(-1f, 1f)
+                            }
+                            Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true).also {
+                                if (it != rawBitmap) rawBitmap.recycle()
+                            }
+                        } else {
+                            rawBitmap
+                        }
+
+                        val maxEdge = maxOf(rotated.width, rotated.height)
+                        val scaled = if (maxEdge > 200) {
+                            val scale = 200f / maxEdge.toFloat()
+                            val tw = (rotated.width * scale).toInt().coerceAtLeast(1)
+                            val th = (rotated.height * scale).toInt().coerceAtLeast(1)
+                            Bitmap.createScaledBitmap(rotated, tw, th, true).also {
+                                if (it != rotated) rotated.recycle()
+                            }
+                        } else {
+                            rotated
+                        }
+
+                        val baos = ByteArrayOutputStream()
+                        scaled.compress(Bitmap.CompressFormat.JPEG, 46, baos)
+                        scaled.recycle()
+
+                        val bytes = baos.toByteArray()
+                        if (bytes.isNotEmpty() && bytes.size < 45_000) {
+                            val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                            latestOnFrameEncoded(frameSeq.incrementAndGet(), b64)
+                        }
+                    } catch (_: Exception) {
+                    } finally {
+                        imageProxy.close()
+                    }
+                }
+
+                val selector = if (useFrontCamera) {
+                    CameraSelector.DEFAULT_FRONT_CAMERA
+                } else {
+                    CameraSelector.DEFAULT_BACK_CAMERA
+                }
                 cameraProvider.unbindAll()
                 cameraProvider.bindToLifecycle(
                     lifecycleOwner,
-                    CameraSelector.DEFAULT_FRONT_CAMERA,
-                    preview
+                    selector,
+                    preview,
+                    imageAnalysis
                 )
             }
-        }, ContextCompat.getMainExecutor(context))
+        }
+        providerFuture.addListener(listener, executor)
+
+        onDispose {
+            runCatching {
+                if (providerFuture.isDone) {
+                    providerFuture.get().unbindAll()
+                }
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            analysisExecutor.shutdownNow()
+        }
     }
 
     AndroidView(

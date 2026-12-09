@@ -228,6 +228,19 @@ fun ChatDetailScreen(
     val isGroup = conv?.conversationType == ConversationType.GROUP
     val peerUid = conv?.peerUid(currentUser.uid)
     val peerProfile = peerUid?.let { memberProfiles[it] }
+    val peerOnline = !isGroup && (peerProfile?.isEffectivelyOnline() == true)
+    val typingUids = conv?.activeTypingUids(currentUser.uid).orEmpty()
+    val typingLabel = remember(typingUids, isGroup, memberProfiles) {
+        when {
+            typingUids.isEmpty() -> ""
+            !isGroup -> "typing..."
+            typingUids.size == 1 -> {
+                val name = memberProfiles[typingUids.first()]?.displayName?.substringBefore(" ") ?: "Someone"
+                "$name is typing..."
+            }
+            else -> "${typingUids.size} people typing..."
+        }
+    }
 
     val headerTitle = when {
         conv == null -> "Chat"
@@ -236,8 +249,9 @@ fun ChatDetailScreen(
     }
     val headerSubtitle = when {
         conv == null -> ""
+        typingLabel.isNotEmpty() -> typingLabel
         isGroup -> "${conv.participantUids.size} members"
-        peerProfile != null -> ChatDateFormatter.formatLastSeen(peerProfile.online, peerProfile.lastSeen)
+        peerProfile != null -> ChatDateFormatter.formatLastSeen(peerOnline, peerProfile.lastSeen)
         else -> ""
     }
 
@@ -267,7 +281,7 @@ fun ChatDetailScreen(
                             photoUrl = if (isGroup) conv?.photoUrl else peerProfile?.photoUrl,
                             displayName = headerTitle,
                             size = 40.dp,
-                            isOnline = !isGroup && (peerProfile?.online == true),
+                            isOnline = peerOnline,
                             isGroup = isGroup
                         )
                         Spacer(modifier = Modifier.width(12.dp))
@@ -283,7 +297,8 @@ fun ChatDetailScreen(
                                 Text(
                                     text = headerSubtitle,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (!isGroup && peerProfile?.online == true) {
+                                    fontWeight = if (typingLabel.isNotEmpty()) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (typingLabel.isNotEmpty() || peerOnline) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant
@@ -465,6 +480,9 @@ fun ChatDetailScreen(
                                     )
                                 }
                             } else {
+                                val dayLabels = remember(messages) {
+                                    messages.map { ChatDateFormatter.formatDayHeader(it.createdAt) }
+                                }
                                 LazyColumn(
                                     state = listState,
                                     modifier = Modifier.fillMaxSize(),
@@ -472,7 +490,7 @@ fun ChatDetailScreen(
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     if (state.data.hasOlderMessages) {
-                                        item(key = "load_more") {
+                                        item(key = "load_more", contentType = "load_more") {
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
@@ -490,10 +508,13 @@ fun ChatDetailScreen(
                                         }
                                     }
 
-                                    itemsIndexed(messages, key = { _, msg -> msg.id }) { index, msg ->
-                                        val prevMsg = messages.getOrNull(index - 1)
-                                        val dayLabel = ChatDateFormatter.formatDayHeader(msg.createdAt)
-                                        val prevDayLabel = prevMsg?.let { ChatDateFormatter.formatDayHeader(it.createdAt) }
+                                    itemsIndexed(
+                                        items = messages,
+                                        key = { _, msg -> msg.id },
+                                        contentType = { _, msg -> msg.messageType }
+                                    ) { index, msg ->
+                                        val dayLabel = dayLabels[index]
+                                        val prevDayLabel = if (index > 0) dayLabels[index - 1] else null
                                         if (dayLabel != prevDayLabel) {
                                             Box(
                                                 modifier = Modifier
@@ -527,7 +548,7 @@ fun ChatDetailScreen(
                                             onDelete = { viewModel.deleteMessage(msg.id) },
                                             onCopy = {
                                                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                                clipboard.setPrimaryClip(ClipData.newPlainText("SiamChat Message", msg.text))
+                                                clipboard.setPrimaryClip(ClipData.newPlainText("SHONGI Message", msg.text))
                                             },
                                             onReport = { reportTarget = msg.senderId to msg.id },
                                             onImageClick = { url, title -> previewImage = url to title },
@@ -549,6 +570,31 @@ fun ChatDetailScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+
+                // Live Typing Indicator Pill
+                AnimatedVisibility(visible = typingLabel.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                        ) {
+                            Text(
+                                text = typingLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                                    .testTag("live_typing_indicator")
+                            )
                         }
                     }
                 }
@@ -762,7 +808,12 @@ fun ChatDetailScreen(
 
                             OutlinedTextField(
                                 value = messageText,
-                                onValueChange = { if (it.length <= 4000) messageText = it },
+                                onValueChange = {
+                                    if (it.length <= 4000) {
+                                        messageText = it
+                                        viewModel.onComposerTextChanged(it)
+                                    }
+                                },
                                 placeholder = { Text("Message...") },
                                 maxLines = 5,
                                 singleLine = false,

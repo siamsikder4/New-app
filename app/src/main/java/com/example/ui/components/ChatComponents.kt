@@ -68,26 +68,52 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import android.util.LruCache
 import coil.compose.AsyncImage
 import coil.compose.AsyncImagePainter
 import com.example.data.repository.StorageRepository
 import com.example.ui.theme.OnlineEmerald
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-@Composable
-fun rememberCoilImageModel(url: String?): Any? =
-    remember(url) {
-        if (url != null && url.startsWith("data:")) {
-            StorageRepository.decodeInlineDataUri(url) ?: url
-        } else {
-            url
+private object InlineDataUriCache {
+    private val cache = object : LruCache<String, ByteArray>(16 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ByteArray): Int = value.size
+    }
+
+    fun get(url: String): ByteArray? = cache.get(url)
+
+    fun put(url: String, bytes: ByteArray) {
+        if (bytes.size <= 4 * 1024 * 1024) {
+            cache.put(url, bytes)
         }
     }
+}
+
+@Composable
+fun rememberCoilImageModel(url: String?): Any? {
+    val isDataUri = url != null && url.startsWith("data:")
+    val cachedBytes = remember(url) {
+        if (isDataUri) InlineDataUriCache.get(url!!) else null
+    }
+    if (!isDataUri) return url
+    if (cachedBytes != null) return cachedBytes
+
+    val decoded by androidx.compose.runtime.produceState<Any?>(initialValue = null, key1 = url) {
+        value = withContext(Dispatchers.Default) {
+            StorageRepository.decodeInlineDataUri(url!!)?.also { bytes ->
+                InlineDataUriCache.put(url, bytes)
+            }
+        }
+    }
+    return decoded
+}
 
 @Composable
 fun UserAvatar(
@@ -233,22 +259,25 @@ fun AnimatedChatImage(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
 ) {
+    val wasPreCached = remember(imageUrl) {
+        imageUrl != null && (!imageUrl.startsWith("data:") || InlineDataUriCache.get(imageUrl) != null)
+    }
     val imageModel = rememberCoilImageModel(imageUrl)
-    var isLoaded by remember(imageUrl) { mutableStateOf(false) }
-    val scale = remember(imageUrl) { Animatable(0.92f) }
+    var isLoaded by remember(imageUrl) { mutableStateOf(wasPreCached) }
+    val scale = remember(imageUrl) { Animatable(if (wasPreCached) 1f else 0.96f) }
     val alpha by animateFloatAsState(
-        targetValue = if (isLoaded) 1f else 0.45f,
-        animationSpec = tween(durationMillis = 320),
+        targetValue = if (isLoaded) 1f else 0.55f,
+        animationSpec = tween(durationMillis = if (wasPreCached) 90 else 220),
         label = "chat_image_alpha"
     )
 
     LaunchedEffect(isLoaded) {
-        if (isLoaded) {
+        if (isLoaded && scale.value < 0.999f) {
             scale.animateTo(
                 targetValue = 1f,
                 animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMediumLow
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMedium
                 )
             )
         }
@@ -607,37 +636,55 @@ fun ReportUserDialog(
 }
 
 object ChatDateFormatter {
-    private val timeFormat = SimpleDateFormat("h:mm a", Locale.getDefault())
-    private val weekdayFormat = SimpleDateFormat("EEE", Locale.getDefault())
-    private val shortDateFormat = SimpleDateFormat("MMM d", Locale.getDefault())
+    private val timeFormat = ThreadLocal.withInitial { SimpleDateFormat("h:mm a", Locale.getDefault()) }
+    private val weekdayFormat = ThreadLocal.withInitial { SimpleDateFormat("EEE", Locale.getDefault()) }
+    private val shortDateFormat = ThreadLocal.withInitial { SimpleDateFormat("MMM d", Locale.getDefault()) }
+    private val fullDateFormat = ThreadLocal.withInitial { SimpleDateFormat("MMM dd, yyyy", Locale.getDefault()) }
+    private val sharedCal = ThreadLocal.withInitial { Calendar.getInstance() }
+
+    private fun startOfTodayMs(): Long {
+        val cal = sharedCal.get()!!
+        cal.timeInMillis = System.currentTimeMillis()
+        cal.set(Calendar.HOUR_OF_DAY, 0)
+        cal.set(Calendar.MINUTE, 0)
+        cal.set(Calendar.SECOND, 0)
+        cal.set(Calendar.MILLISECOND, 0)
+        return cal.timeInMillis
+    }
 
     fun formatConversationTime(timestamp: Timestamp?): String {
         val date = timestamp?.toDate() ?: return ""
-        val nowCal = Calendar.getInstance()
-        val targetCal = Calendar.getInstance().apply { time = date }
+        val timeMs = date.time
+        val todayStart = startOfTodayMs()
+        val yesterdayStart = todayStart - DAY_MILLIS
         return when {
-            isSameDay(nowCal, targetCal) -> timeFormat.format(date)
-            isYesterday(nowCal, targetCal) -> "Yesterday"
-            nowCal.timeInMillis - targetCal.timeInMillis < 6L * 24 * 60 * 60 * 1000 ->
-                weekdayFormat.format(date)
-            else -> shortDateFormat.format(date)
+            timeMs >= todayStart -> timeFormat.get()!!.format(date)
+            timeMs >= yesterdayStart -> "Yesterday"
+            todayStart - timeMs < 6L * DAY_MILLIS -> weekdayFormat.get()!!.format(date)
+            else -> shortDateFormat.get()!!.format(date)
         }
     }
 
     fun formatMessageTime(timestamp: Timestamp?): String {
         val date = timestamp?.toDate() ?: Date()
-        return timeFormat.format(date)
+        return timeFormat.get()!!.format(date)
     }
 
     fun formatDayHeader(timestamp: Timestamp?): String {
         val date = timestamp?.toDate() ?: Date()
-        val nowCal = Calendar.getInstance()
-        val targetCal = Calendar.getInstance().apply { time = date }
+        val timeMs = date.time
+        val todayStart = startOfTodayMs()
+        val yesterdayStart = todayStart - DAY_MILLIS
         return when {
-            isSameDay(nowCal, targetCal) -> "Today"
-            isYesterday(nowCal, targetCal) -> "Yesterday"
-            else -> shortDateFormat.format(date)
+            timeMs >= todayStart -> "Today"
+            timeMs >= yesterdayStart -> "Yesterday"
+            else -> shortDateFormat.get()!!.format(date)
         }
+    }
+
+    fun formatPostDate(timestamp: Timestamp?): String {
+        val date = timestamp?.toDate() ?: Date()
+        return fullDateFormat.get()!!.format(date)
     }
 
     fun formatLastSeen(online: Boolean, lastSeen: Timestamp?): String {
@@ -648,8 +695,8 @@ object ChatDateFormatter {
         return when {
             mins < 1 -> "Last seen just now"
             mins < 60 -> "Last seen ${mins}m ago"
-            mins < 24 * 60 -> "Last seen at ${timeFormat.format(date)}"
-            else -> "Last seen ${shortDateFormat.format(date)}"
+            mins < 24 * 60 -> "Last seen at ${timeFormat.get()!!.format(date)}"
+            else -> "Last seen ${shortDateFormat.get()!!.format(date)}"
         }
     }
 
@@ -668,12 +715,5 @@ object ChatDateFormatter {
         return String.format(Locale.getDefault(), "%d:%02d", mins, secs)
     }
 
-    private fun isSameDay(a: Calendar, b: Calendar): Boolean =
-        a.get(Calendar.YEAR) == b.get(Calendar.YEAR) &&
-            a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
-
-    private fun isYesterday(now: Calendar, target: Calendar): Boolean {
-        val yesterday = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
-        return isSameDay(yesterday, target)
-    }
+    private const val DAY_MILLIS = 24L * 60L * 60L * 1000L
 }

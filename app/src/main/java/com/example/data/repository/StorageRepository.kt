@@ -343,14 +343,14 @@ class StorageRepository {
         mimeType: String?,
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
-            val safeName = fileName.ifBlank { "siamchat_file_${System.currentTimeMillis()}" }
+            val safeName = fileName.ifBlank { "shongi_file_${System.currentTimeMillis()}" }
                 .replace(Regex("[\\\\/:*?\"<>|]"), "_")
 
             if (url.startsWith("http://") || url.startsWith("https://")) {
                 val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
                 val request = DownloadManager.Request(Uri.parse(url))
                     .setTitle(safeName)
-                    .setDescription("Downloading file from SiamChat")
+                    .setDescription("Downloading file from SHONGI")
                     .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                     .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safeName)
                 if (!mimeType.isNullOrBlank()) {
@@ -367,7 +367,7 @@ class StorageRepository {
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, safeName)
                     put(MediaStore.Downloads.MIME_TYPE, mimeType ?: "application/octet-stream")
-                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/SiamChat")
+                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/SHONGI")
                     put(MediaStore.Downloads.IS_PENDING, 1)
                 }
                 val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
@@ -378,7 +378,7 @@ class StorageRepository {
                 values.clear()
                 values.put(MediaStore.Downloads.IS_PENDING, 0)
                 resolver.update(itemUri, values, null, null)
-                Result.success("Saved to Downloads/SiamChat/$safeName")
+                Result.success("Saved to Downloads/SHONGI/$safeName")
             } else {
                 val destDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
                 destDir.mkdirs()

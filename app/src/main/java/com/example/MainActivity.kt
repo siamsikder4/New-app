@@ -105,7 +105,7 @@ import com.example.data.repository.StorageRepository
 import com.example.data.repository.StoryRepository
 import com.example.media.VoiceCallEngine
 import com.example.notifications.MessageNotificationTracker
-import com.example.notifications.MessageSyncService
+import com.example.notifications.ShongiRealtimeCoordinator
 import com.example.notifications.SiamChatMessagingService
 import com.example.ui.components.ErrorScreenState
 import com.example.ui.components.LoadingScreenState
@@ -144,17 +144,22 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
     private var deepLinkConversationId by mutableStateOf<String?>(null)
+    private var deepLinkCallId by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        MessageNotificationTracker.cancelLegacySyncNotification(applicationContext)
         runCatching { SiamChatMessagingService.createNotificationChannels(applicationContext) }
         deepLinkConversationId = intent?.getStringExtra(SiamChatMessagingService.EXTRA_CONVERSATION_ID)
+        deepLinkCallId = intent?.getStringExtra(SiamChatMessagingService.EXTRA_CALL_ID)
 
         setContent {
             val context = LocalContext.current
@@ -181,7 +186,9 @@ class MainActivity : ComponentActivity() {
                                 appPrefs = appPrefs,
                                 preferencesRepository = themeRepo,
                                 pendingConversationId = deepLinkConversationId,
-                                onConsumedPendingConversation = { deepLinkConversationId = null }
+                                onConsumedPendingConversation = { deepLinkConversationId = null },
+                                pendingCallId = deepLinkCallId,
+                                onConsumedPendingCall = { deepLinkCallId = null }
                             )
                         }
                     }
@@ -196,6 +203,10 @@ class MainActivity : ComponentActivity() {
         val convId = intent.getStringExtra(SiamChatMessagingService.EXTRA_CONVERSATION_ID)
         if (!convId.isNullOrBlank()) {
             deepLinkConversationId = convId
+        }
+        val callId = intent.getStringExtra(SiamChatMessagingService.EXTRA_CALL_ID)
+        if (!callId.isNullOrBlank()) {
+            deepLinkCallId = callId
         }
     }
 }
@@ -269,6 +280,8 @@ fun AppNavigation(
     preferencesRepository: ThemePreferencesRepository,
     pendingConversationId: String?,
     onConsumedPendingConversation: () -> Unit,
+    pendingCallId: String?,
+    onConsumedPendingCall: () -> Unit,
 ) {
     val auth = remember { Firebase.auth }
     var currentUser by remember { mutableStateOf(auth.currentUser) }
@@ -299,6 +312,8 @@ fun AppNavigation(
                     preferencesRepository = preferencesRepository,
                     pendingConversationId = pendingConversationId,
                     onConsumedPendingConversation = onConsumedPendingConversation,
+                    pendingCallId = pendingCallId,
+                    onConsumedPendingCall = onConsumedPendingCall,
                     onSignedOut = { currentUser = auth.currentUser }
                 )
             }
@@ -313,6 +328,8 @@ private fun AuthenticatedShongiApp(
     preferencesRepository: ThemePreferencesRepository,
     pendingConversationId: String?,
     onConsumedPendingConversation: () -> Unit,
+    pendingCallId: String?,
+    onConsumedPendingCall: () -> Unit,
     onSignedOut: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -345,13 +362,12 @@ private fun AuthenticatedShongiApp(
 
     val notifPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted && appPrefs.backgroundAlertsEnabled) {
-            MessageSyncService.start(context)
-        }
+    ) { _ ->
+        MessageNotificationTracker.cancelLegacySyncNotification(context)
     }
 
     LaunchedEffect(currentUserId, appPrefs.hasPromptedNotificationPermission) {
+        MessageNotificationTracker.cancelLegacySyncNotification(context)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !MessageNotificationTracker.hasPostNotificationPermission(context) &&
             !appPrefs.hasPromptedNotificationPermission
@@ -361,19 +377,12 @@ private fun AuthenticatedShongiApp(
         }
     }
 
-    LaunchedEffect(currentUserId, appPrefs.backgroundAlertsEnabled) {
-        if (appPrefs.backgroundAlertsEnabled && MessageNotificationTracker.hasPostNotificationPermission(context)) {
-            MessageSyncService.start(context)
-        } else {
-            MessageSyncService.stop(context)
-        }
-    }
-
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, currentUserId) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> {
+                    ShongiRealtimeCoordinator.stopRinging()
                     MessageNotificationTracker.setAppForeground(true)
                     mainViewModel.setOnline(true)
                 }
@@ -391,9 +400,19 @@ private fun AuthenticatedShongiApp(
         }
     }
 
+    // Periodic foreground presence heartbeat (every 30s) so online indicator stays real
+    LaunchedEffect(currentUserId, appPrefs.showOnlineStatus) {
+        while (isActive) {
+            delay(30_000L)
+            if (MessageNotificationTracker.isAppForeground()) {
+                mainViewModel.refreshOnlineHeartbeat()
+            }
+        }
+    }
+
     val performSignOut: () -> Unit = {
         MessageNotificationTracker.setActiveConversationId(null)
-        MessageSyncService.stop(context)
+        ShongiRealtimeCoordinator.stopRinging()
         AuthRepository.signOut(
             credentialManager = credentialManager,
             scope = scope,
@@ -411,6 +430,15 @@ private fun AuthenticatedShongiApp(
         userLikes.count { it.toUid == currentUserId }
     }
     var activeCallId by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(pendingCallId) {
+        if (!pendingCallId.isNullOrBlank()) {
+            ShongiRealtimeCoordinator.stopRinging()
+            MessageNotificationTracker.cancelIncomingCallNotification(context, pendingCallId)
+            activeCallId = pendingCallId
+            onConsumedPendingCall()
+        }
+    }
 
     when (val state = profileState) {
         is UiState.Loading -> LoadingScreenState("Loading SHONGI profile...")
@@ -623,11 +651,17 @@ private fun AuthenticatedShongiApp(
                                 composable<PeopleDiscoverRoute> {
                                     PeopleDiscoverScreen(
                                         viewModel = mainViewModel,
+                                        currentUser = profile,
                                         onOpenConversation = { cid ->
                                             navController.navigate(ChatDetailRoute(cid))
                                         },
                                         onOpenUserProfile = { targetUid ->
                                             navController.navigate(UserProfileViewRoute(targetUid))
+                                        },
+                                        onStartCall = { peer, callType ->
+                                            mainViewModel.startCallFromProfile(peer, callType) { newCallId ->
+                                                activeCallId = newCallId
+                                            }
                                         },
                                         onCreateGroup = { navController.navigate(CreateGroupRoute) }
                                     )

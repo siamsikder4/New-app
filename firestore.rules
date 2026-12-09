@@ -82,7 +82,8 @@ service cloud.firestore {
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt) &&
              (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 200000)) &&
-             (!('lastMessageAt' in data) || isValidTimestamp(data.lastMessageAt));
+             (!('lastMessageAt' in data) || isValidTimestamp(data.lastMessageAt)) &&
+             (!('typingAt' in data) || (data.typingAt is map && data.typingAt.size() <= 100));
     }
 
     function isValidMessage(data) {
@@ -141,6 +142,8 @@ service cloud.firestore {
              data.gradientIndex is int && data.gradientIndex >= 0 && data.gradientIndex <= 10 &&
              data.viewerUids is list && data.viewerUids.size() <= 500 &&
              (data.viewerUids.size() == 0 || data.viewerUids[0] is string) &&
+             data.visibleToUids is list && data.visibleToUids.size() >= 1 && data.visibleToUids.size() <= 500 &&
+             data.visibleToUids[0] is string &&
              isValidTimestamp(data.createdAt) &&
              data.expiresAt is timestamp &&
              (!('authorPhotoUrl' in data) || (data.authorPhotoUrl is string && data.authorPhotoUrl.size() <= 200000)) &&
@@ -284,7 +287,7 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(conversationId) &&
                        incoming().keys().hasAll(['type', 'title', 'createdBy', 'participantUids', 'adminUids', 'lastMessageText', 'lastMessageType', 'lastMessageSenderId', 'unreadCounts', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['type', 'title', 'photoUrl', 'createdBy', 'participantUids', 'adminUids', 'lastMessageText', 'lastMessageType', 'lastMessageSenderId', 'lastMessageAt', 'unreadCounts', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['type', 'title', 'photoUrl', 'createdBy', 'participantUids', 'adminUids', 'lastMessageText', 'lastMessageType', 'lastMessageSenderId', 'lastMessageAt', 'unreadCounts', 'typingAt', 'createdAt', 'updatedAt']) &&
                        isValidConversation(incoming()) &&
                        incoming().createdBy == request.auth.uid &&
                        request.auth.uid in incoming().participantUids &&
@@ -298,9 +301,9 @@ service cloud.firestore {
                        incoming().type == existing().type &&
                        incoming().createdAt == existing().createdAt &&
                        (
-                         // Action 1: Any participant updating last message preview / unread counts / read state
+                         // Action 1: Any participant updating last message preview / unread counts / read state / typingAt
                          (request.auth.uid in existing().participantUids &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageType', 'lastMessageSenderId', 'lastMessageAt', 'unreadCounts', 'updatedAt'])) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageType', 'lastMessageSenderId', 'lastMessageAt', 'unreadCounts', 'typingAt', 'updatedAt'])) ||
                          // Action 2: Group admin updating title, photo, members, or admins
                          (existing().type == 'GROUP' &&
                           request.auth.uid in existing().adminUids &&
@@ -309,7 +312,10 @@ service cloud.firestore {
                          (existing().type == 'GROUP' &&
                           request.auth.uid in existing().participantUids &&
                           !(request.auth.uid in incoming().participantUids) &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['participantUids', 'adminUids', 'lastMessageText', 'lastMessageType', 'lastMessageSenderId', 'lastMessageAt', 'updatedAt']))
+                          incoming().diff(existing()).affectedKeys().hasOnly(['participantUids', 'adminUids', 'lastMessageText', 'lastMessageType', 'lastMessageSenderId', 'lastMessageAt', 'updatedAt'])) ||
+                         // Action 4: Participant updating typing indicator
+                         (request.auth.uid in existing().participantUids &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['typingAt', 'updatedAt']))
                        );
 
       allow delete: if isSignedIn() &&
@@ -411,17 +417,18 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // 24-hour user stories
+    // 24-hour friend-only user stories
     match /stories/{storyId} {
-      allow get: if isSignedIn() && isValidId(storyId);
-      allow list: if isSignedIn() && request.query.limit <= 60;
+      allow get: if isSignedIn() && isValidId(storyId) && (resource == null || existing().authorUid == request.auth.uid || request.auth.uid in existing().visibleToUids);
+      allow list: if isSignedIn() && request.auth.uid in existing().visibleToUids && request.query.limit <= 60;
 
       allow create: if isSignedIn() &&
                        isValidId(storyId) &&
-                       incoming().keys().hasAll(['authorUid', 'authorName', 'authorUsername', 'mediaType', 'caption', 'gradientIndex', 'viewerUids', 'createdAt', 'expiresAt']) &&
-                       incoming().keys().hasOnly(['authorUid', 'authorName', 'authorUsername', 'authorPhotoUrl', 'mediaType', 'mediaUrl', 'caption', 'gradientIndex', 'viewerUids', 'createdAt', 'expiresAt']) &&
+                       incoming().keys().hasAll(['authorUid', 'authorName', 'authorUsername', 'mediaType', 'caption', 'gradientIndex', 'viewerUids', 'visibleToUids', 'createdAt', 'expiresAt']) &&
+                       incoming().keys().hasOnly(['authorUid', 'authorName', 'authorUsername', 'authorPhotoUrl', 'mediaType', 'mediaUrl', 'caption', 'gradientIndex', 'viewerUids', 'visibleToUids', 'createdAt', 'expiresAt']) &&
                        isValidStory(incoming()) &&
                        incoming().authorUid == request.auth.uid &&
+                       request.auth.uid in incoming().visibleToUids &&
                        incoming().viewerUids.size() == 0;
 
       allow update: if isSignedIn() &&
@@ -431,8 +438,10 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        (
                          (request.auth.uid == existing().authorUid &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'viewerUids'])) ||
-                         (incoming().diff(existing()).affectedKeys().hasOnly(['viewerUids']) &&
+                          request.auth.uid in incoming().visibleToUids &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'viewerUids', 'visibleToUids'])) ||
+                         (request.auth.uid in existing().visibleToUids &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['viewerUids']) &&
                           request.auth.uid in incoming().viewerUids &&
                           incoming().viewerUids.hasAll(existing().viewerUids))
                        );
@@ -484,6 +493,34 @@ service cloud.firestore {
                          incoming().participantUids == get(/databases/$(database)/documents/calls/$(callId)).data.participantUids;
 
         allow update: if false;
+        allow delete: if isSignedIn() && isValidId(callId) && isValidId(frameId) && request.auth.uid in existing().participantUids;
+      }
+
+      match /videoFrames/{frameId} {
+        allow get: if isSignedIn() && isValidId(callId) && isValidId(frameId) && (resource == null || request.auth.uid in existing().participantUids);
+        allow list: if isSignedIn() && request.auth.uid in existing().participantUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(callId) &&
+                         frameId == request.auth.uid &&
+                         incoming().keys().hasAll(['participantUids', 'senderId', 'seq', 'data', 'createdAt']) &&
+                         incoming().keys().hasOnly(['participantUids', 'senderId', 'seq', 'data', 'createdAt']) &&
+                         isValidCallFrame(incoming()) &&
+                         incoming().senderId == request.auth.uid &&
+                         request.auth.uid in incoming().participantUids &&
+                         exists(/databases/$(database)/documents/calls/$(callId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/calls/$(callId)).data.participantUids &&
+                         incoming().participantUids == get(/databases/$(database)/documents/calls/$(callId)).data.participantUids;
+
+        allow update: if isSignedIn() &&
+                         isValidId(callId) &&
+                         frameId == request.auth.uid &&
+                         incoming().keys().hasAll(['participantUids', 'senderId', 'seq', 'data', 'createdAt']) &&
+                         incoming().keys().hasOnly(['participantUids', 'senderId', 'seq', 'data', 'createdAt']) &&
+                         isValidCallFrame(incoming()) &&
+                         incoming().senderId == request.auth.uid &&
+                         incoming().participantUids == existing().participantUids;
+
         allow delete: if isSignedIn() && isValidId(callId) && isValidId(frameId) && request.auth.uid in existing().participantUids;
       }
     }

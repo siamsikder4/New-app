@@ -105,6 +105,7 @@ private data class AuthorStoryGroup(
     val authorPhotoUrl: String?,
     val stories: List<UserStory>,
     val hasUnseen: Boolean,
+    val totalViews: Int,
 )
 
 @Composable
@@ -118,6 +119,9 @@ fun StoriesStripRow(
     val myStories = remember(stories, currentUser.uid) {
         stories.filter { it.authorUid == currentUser.uid }
     }
+    val myTotalViews = remember(myStories) {
+        myStories.sumOf { it.viewerUids.size }
+    }
     val peerGroups = remember(stories, currentUser.uid, peerProfiles) {
         stories
             .filter { it.authorUid != currentUser.uid }
@@ -130,7 +134,8 @@ fun StoriesStripRow(
                     authorName = profile?.displayName?.ifBlank { latest?.authorName } ?: latest?.authorName ?: "User",
                     authorPhotoUrl = profile?.photoUrl ?: latest?.authorPhotoUrl,
                     stories = list,
-                    hasUnseen = list.any { !it.hasViewed(currentUser.uid) }
+                    hasUnseen = list.any { !it.hasViewed(currentUser.uid) },
+                    totalViews = list.sumOf { it.viewerUids.size }
                 )
             }
             .sortedWith(
@@ -186,6 +191,31 @@ fun StoriesStripRow(
                                 size = 52.dp
                             )
                         }
+                        if (myTotalViews > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color.Black.copy(alpha = 0.7f),
+                                modifier = Modifier.align(Alignment.TopStart)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Visibility,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(10.dp)
+                                    )
+                                    Text(
+                                        text = myTotalViews.toString(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
@@ -216,7 +246,7 @@ fun StoriesStripRow(
                 }
             }
 
-            items(peerGroups, key = { it.authorUid }) { group ->
+            items(peerGroups, key = { it.authorUid }, contentType = { "story_tile" }) { group ->
                 val ringBrush = if (group.hasUnseen) {
                     Brush.sweepGradient(
                         listOf(Color(0xFF155EEF), Color(0xFF06AED4), Color(0xFFEC4899), Color(0xFF155EEF))
@@ -239,19 +269,46 @@ fun StoriesStripRow(
                         .padding(vertical = 2.dp)
                         .testTag("story_avatar_${group.authorUid}")
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(62.dp)
-                            .clip(CircleShape)
-                            .border(width = if (group.hasUnseen) 2.5.dp else 1.5.dp, brush = ringBrush, shape = CircleShape)
-                            .padding(4.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        UserAvatar(
-                            photoUrl = group.authorPhotoUrl,
-                            displayName = group.authorName,
-                            size = 52.dp
-                        )
+                    Box(contentAlignment = Alignment.Center) {
+                        Box(
+                            modifier = Modifier
+                                .size(62.dp)
+                                .clip(CircleShape)
+                                .border(width = if (group.hasUnseen) 2.5.dp else 1.5.dp, brush = ringBrush, shape = CircleShape)
+                                .padding(4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            UserAvatar(
+                                photoUrl = group.authorPhotoUrl,
+                                displayName = group.authorName,
+                                size = 52.dp
+                            )
+                        }
+                        if (group.totalViews > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color.Black.copy(alpha = 0.7f),
+                                modifier = Modifier.align(Alignment.TopStart)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Visibility,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(10.dp)
+                                    )
+                                    Text(
+                                        text = group.totalViews.toString(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
@@ -714,6 +771,33 @@ fun FullScreenStoryViewerDialog(
                             color = Color.White.copy(alpha = 0.78f)
                         )
                     }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.White.copy(alpha = 0.16f),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable(enabled = isOwnStory) { showViewersDialog = true }
+                            .testTag("story_header_views_badge")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Visibility,
+                                contentDescription = "Story views",
+                                tint = Color.White,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = currentStory.viewerUids.size.toString(),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                     if (isOwnStory) {
                         IconButton(
                             onClick = { isVaporizingDelete = true },
@@ -736,7 +820,7 @@ fun FullScreenStoryViewerDialog(
                 }
             }
 
-            // Bottom Viewers Pill (Own Story) or Reply Composer (Peer Story)
+            // Bottom Viewers Pill (Own Story) or Reply Composer + Reactions (Peer Story)
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -778,48 +862,74 @@ fun FullScreenStoryViewerDialog(
                         }
                     }
                 } else {
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        OutlinedTextField(
-                            value = replyText,
-                            onValueChange = { if (it.length <= 500) replyText = it },
-                            placeholder = {
-                                Text("Reply to story...", color = Color.White.copy(alpha = 0.7f))
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(24.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White,
-                                focusedContainerColor = Color.White.copy(alpha = 0.14f),
-                                unfocusedContainerColor = Color.White.copy(alpha = 0.14f),
-                                focusedBorderColor = Color.White.copy(alpha = 0.55f),
-                                unfocusedBorderColor = Color.White.copy(alpha = 0.3f)
-                            ),
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        IconButton(
-                            onClick = {
-                                val text = replyText.trim()
-                                if (text.isNotEmpty()) {
-                                    replyText = ""
-                                    onReplyToStory(currentStory, text)
-                                }
-                            },
-                            enabled = replyText.isNotBlank(),
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary)
+                        val quickEmojis = listOf("❤️", "🔥", "😍", "👏", "😂")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.Send,
-                                contentDescription = "Send story reply",
-                                tint = MaterialTheme.colorScheme.onPrimary
+                            quickEmojis.forEach { emoji ->
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color.White.copy(alpha = 0.18f),
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable { onReplyToStory(currentStory, emoji) }
+                                ) {
+                                    Text(
+                                        text = emoji,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = replyText,
+                                onValueChange = { if (it.length <= 500) replyText = it },
+                                placeholder = {
+                                    Text("Reply to story...", color = Color.White.copy(alpha = 0.7f))
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(24.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White,
+                                    focusedContainerColor = Color.White.copy(alpha = 0.14f),
+                                    unfocusedContainerColor = Color.White.copy(alpha = 0.14f),
+                                    focusedBorderColor = Color.White.copy(alpha = 0.55f),
+                                    unfocusedBorderColor = Color.White.copy(alpha = 0.3f)
+                                ),
+                                modifier = Modifier.weight(1f)
                             )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            IconButton(
+                                onClick = {
+                                    val text = replyText.trim()
+                                    if (text.isNotEmpty()) {
+                                        replyText = ""
+                                        onReplyToStory(currentStory, text)
+                                    }
+                                },
+                                enabled = replyText.isNotBlank(),
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Send,
+                                    contentDescription = "Send story reply",
+                                    tint = MaterialTheme.colorScheme.onPrimary
+                                )
+                            }
                         }
                     }
                 }
@@ -833,13 +943,13 @@ fun FullScreenStoryViewerDialog(
             title = { Text("Viewed by (${currentStory.viewerUids.size})") },
             text = {
                 if (currentStory.viewerUids.isEmpty()) {
-                    Text("No views yet.")
+                    Text("No views yet. Only your connected friends can see your stories.")
                 } else {
                     LazyColumn(
                         modifier = Modifier.height(220.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(currentStory.viewerUids) { uid ->
+                        items(currentStory.viewerUids, key = { it }) { uid ->
                             val viewer = peerProfiles[uid]
                             Row(
                                 modifier = Modifier.fillMaxWidth(),

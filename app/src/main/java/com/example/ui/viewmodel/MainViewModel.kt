@@ -33,12 +33,14 @@ import kotlinx.coroutines.flow.Flow
 import com.example.notifications.MessageNotificationTracker
 import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -131,17 +133,22 @@ class MainViewModel(
     private val _isPublishingStory = MutableStateFlow(false)
     val isPublishingStory: StateFlow<Boolean> = _isPublishingStory.asStateFlow()
 
-    val activeStories: StateFlow<List<UserStory>> =
-        (storyRepository?.observeActiveStories() ?: flowOf(emptyList()))
-            .catch { error ->
-                unwrapFirestoreError(error)
-                emit(emptyList())
-            }
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-                initialValue = emptyList()
-            )
+    val activeStories: StateFlow<List<UserStory>> = combine(
+        storyRepository?.observeActiveStories(currentUserId) ?: flowOf(emptyList()),
+        privateSettings,
+    ) { stories, settings ->
+        val blocked = settings?.blockedUids?.toSet() ?: emptySet()
+        stories.filter { !blocked.contains(it.authorUid) }
+    }
+        .catch { error ->
+            unwrapFirestoreError(error)
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyList()
+        )
 
     val incomingCalls: StateFlow<List<VoiceCallSession>> =
         (callRepository?.observeIncomingCalls(currentUserId) ?: flowOf(emptyList()))
@@ -158,7 +165,7 @@ class MainViewModel(
     private val _isPublishingPost = MutableStateFlow(false)
     val isPublishingPost: StateFlow<Boolean> = _isPublishingPost.asStateFlow()
 
-    val feedPosts: StateFlow<List<FeedPost>> =
+    val rawFeedPosts: StateFlow<List<FeedPost>> =
         (socialRepository?.observeFeedPosts() ?: flowOf(emptyList()))
             .catch { error ->
                 unwrapFirestoreError(error)
@@ -201,6 +208,64 @@ class MainViewModel(
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = emptySet()
         )
+
+    val dmPeerUids: StateFlow<Set<String>> =
+        rawConversations.map { state ->
+            (state as? UiState.Success)?.data
+                ?.filter { it.conversationType == ConversationType.DIRECT }
+                ?.mapNotNull { it.peerUid(currentUserId) }
+                ?.toSet()
+                ?: emptySet()
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptySet()
+        )
+
+    val friendUids: StateFlow<Set<String>> = combine(
+        dmPeerUids,
+        mutualMatchUids,
+        _contactMatches,
+        privateSettings,
+    ) { dmPeers, matches, contacts, settings ->
+        val blocked = settings?.blockedUids?.toSet() ?: emptySet()
+        (dmPeers + matches + contacts.map { it.uid })
+            .filter { it.isNotBlank() && it != currentUserId && !blocked.contains(it) }
+            .toSet()
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = emptySet()
+    )
+
+    val connectedFriends: StateFlow<List<UserProfile>> = combine(
+        friendUids,
+        _peerProfiles,
+        _contactMatches,
+    ) { uids, peers, contacts ->
+        val contactMap = contacts.associateBy { it.uid }
+        val nowMs = System.currentTimeMillis()
+        uids.mapNotNull { uid -> peers[uid] ?: contactMap[uid] }
+            .sortedWith(
+                compareByDescending<UserProfile> { it.isEffectivelyOnline(nowMs) }
+                    .thenBy { it.displayName.lowercase() }
+            )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = emptyList()
+    )
+
+    val feedPosts: StateFlow<List<FeedPost>> = combine(
+        rawFeedPosts,
+        friendUids,
+    ) { posts, friends ->
+        posts.filter { it.authorUid == currentUserId || friends.contains(it.authorUid) }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = emptyList()
+    )
 
     private val _appPreferences = MutableStateFlow(AppPreferences())
 
@@ -298,92 +363,15 @@ class MainViewModel(
                 }
             }
         }
-        if (appContext != null) {
-            viewModelScope.launch {
-                var initializedBaseline = false
-                combine(
-                    rawConversations,
-                    privateSettings,
-                    _appPreferences,
-                    _peerProfiles
-                ) { convState, settings, prefs, peers ->
-                    listOf(convState, settings, prefs, peers)
-                }.collect { values ->
-                    @Suppress("UNCHECKED_CAST")
-                    val convState = values[0] as UiState<List<Conversation>>
-                    val settings = values[1] as? PrivateUserSettings
-                    val prefs = values[2] as AppPreferences
-                    @Suppress("UNCHECKED_CAST")
-                    val peers = values[3] as Map<String, UserProfile>
-
-                    if (convState !is UiState.Success) return@collect
-                    val list = convState.data
-                    if (!initializedBaseline) {
-                        initializedBaseline = true
-                        list.forEach { conv ->
-                            val ts = conv.lastMessageAt?.toDate()?.time
-                                ?: conv.updatedAt?.toDate()?.time
-                                ?: 0L
-                            if (ts > 0L) {
-                                MessageNotificationTracker.markConversationSeen(appContext, conv.id, ts)
-                            }
-                        }
-                        return@collect
-                    }
-
-                    val blocked = settings?.blockedUids?.toSet() ?: emptySet()
-                    val allowDirect = settings?.notifyDirect ?: true
-                    val allowGroup = settings?.notifyGroup ?: true
-
-                    list.forEach { conv ->
-                        val unread = conv.unreadCountFor(currentUserId)
-                        val senderId = conv.lastMessageSenderId
-                        if (unread <= 0 || senderId.isBlank() || senderId == currentUserId) return@forEach
-                        if (blocked.contains(senderId)) return@forEach
-
-                        val isGroup = conv.conversationType == ConversationType.GROUP
-                        if ((isGroup && !allowGroup) || (!isGroup && !allowDirect)) return@forEach
-
-                        val ts = conv.lastMessageAt?.toDate()?.time
-                            ?: conv.updatedAt?.toDate()?.time
-                            ?: return@forEach
-
-                        if (!MessageNotificationTracker.shouldNotifyAndMark(appContext, conv.id, ts)) {
-                            return@forEach
-                        }
-
-                        if (MessageNotificationTracker.isCurrentlyViewing(conv.id)) {
-                            return@forEach
-                        }
-
-                        val senderProfile = peers[senderId]
-                        val senderName = senderProfile?.displayName?.ifBlank { senderProfile.username }
-                            ?: "New message"
-                        val title = if (isGroup) conv.title.ifBlank { "Group Chat" } else senderName
-                        val previewText = conv.lastMessageText.ifBlank { "Sent a message" }
-                        val body = if (isGroup && !senderProfile?.displayName.isNullOrBlank()) {
-                            "${senderProfile?.displayName}: $previewText"
-                        } else {
-                            previewText
-                        }
-
-                        MessageNotificationTracker.showMessageNotification(
-                            context = appContext,
-                            conversationId = conv.id,
-                            title = title,
-                            body = body,
-                            isGroup = isGroup,
-                            prefs = prefs,
-                        )
-                    }
-                }
+        viewModelScope.launch {
+            friendUids.collect { friends ->
+                storyRepository?.syncOwnStoriesVisibility(currentUserId, friends.toList())
             }
         }
         viewModelScope.launch {
             authRepository.setOnlinePresence(_appPreferences.value.showOnlineStatus)
             syncFcmToken()
         }
-        searchUsers("")
     }
 
     private suspend fun syncFcmToken() {
@@ -399,9 +387,16 @@ class MainViewModel(
 
     fun setOnline(online: Boolean) {
         viewModelScope.launch {
-            val effective = online && _appPreferences.value.showOnlineStatus
-            authRepository.setOnlinePresence(effective)
+            withContext(NonCancellable) {
+                val effective = online && _appPreferences.value.showOnlineStatus
+                authRepository.setOnlinePresence(effective)
+            }
         }
+    }
+
+    suspend fun refreshOnlineHeartbeat() {
+        val effective = _appPreferences.value.showOnlineStatus
+        authRepository.setOnlinePresence(effective)
     }
 
     fun updateChatSearchQuery(query: String) {
@@ -414,10 +409,16 @@ class MainViewModel(
 
     fun searchUsers(query: String) {
         _userSearchQuery.value = query
+        val clean = query.trim().removePrefix("@")
+        if (clean.length < 2) {
+            _discoveredUsers.value = UiState.Success(emptyList())
+            return
+        }
         viewModelScope.launch {
             _discoveredUsers.value = UiState.Loading
             chatRepository.searchUsers(query, currentUserId)
                 .onSuccess { list ->
+                    _peerProfiles.value = _peerProfiles.value + list.associateBy { it.uid }
                     _discoveredUsers.value = UiState.Success(list)
                 }
                 .onFailure { error ->
@@ -428,8 +429,8 @@ class MainViewModel(
 
     fun matchContactsWithRegisteredUsers(context: Context) {
         viewModelScope.launch {
-            val contactTerms = withContext(Dispatchers.IO) {
-                val terms = mutableSetOf<String>()
+            val contactTokens = withContext(Dispatchers.IO) {
+                val tokens = mutableSetOf<String>()
                 context.contentResolver.query(
                     ContactsContract.Contacts.CONTENT_URI,
                     arrayOf(ContactsContract.Contacts.DISPLAY_NAME_PRIMARY),
@@ -438,30 +439,37 @@ class MainViewModel(
                     null
                 )?.use { cursor ->
                     val idx = cursor.getColumnIndex(ContactsContract.Contacts.DISPLAY_NAME_PRIMARY)
-                    while (cursor.moveToNext() && terms.size < 100) {
+                    while (cursor.moveToNext() && tokens.size < 120) {
                         val name = if (idx >= 0) cursor.getString(idx) else null
                         if (!name.isNullOrBlank()) {
-                            terms.add(name.trim().lowercase())
+                            val normalized = name.trim().lowercase().replace(Regex("[^a-z0-9_.]"), "")
+                            if (normalized.length >= 3) tokens.add(normalized)
+                            name.trim().lowercase().split(Regex("\\s+")).forEach { part ->
+                                val cleanPart = part.replace(Regex("[^a-z0-9_.]"), "")
+                                if (cleanPart.length >= 3) tokens.add(cleanPart)
+                            }
                         }
                     }
                 }
-                terms
+                tokens
             }
-            if (contactTerms.isEmpty()) {
+            if (contactTokens.isEmpty()) {
                 _actionMessage.value = "No contacts found on this device."
                 return@launch
             }
-            chatRepository.searchUsers("", currentUserId).onSuccess { registered ->
-                val matches = registered.filter { user ->
-                    val dn = user.displayName.lowercase()
-                    val un = user.usernameLower
-                    contactTerms.any { term -> term.contains(un) || dn.contains(term) || term.contains(dn) }
+            chatRepository.searchUsersByUsernames(contactTokens.toList(), currentUserId)
+                .onSuccess { matches ->
+                    _peerProfiles.value = _peerProfiles.value + matches.associateBy { it.uid }
+                    _contactMatches.value = matches
+                    if (matches.isEmpty()) {
+                        _actionMessage.value = "No matching @usernames found in your contacts. Search by @username directly."
+                    } else {
+                        _actionMessage.value = "Matched ${matches.size} contact(s) on SHONGI!"
+                    }
                 }
-                _contactMatches.value = matches
-                if (matches.isEmpty()) {
-                    _actionMessage.value = "None of your contacts have registered a SHONGI profile yet."
+                .onFailure {
+                    _actionMessage.value = it.localizedMessage ?: "Contact lookup failed."
                 }
-            }
         }
     }
 
@@ -611,9 +619,14 @@ class MainViewModel(
             ).collect { state ->
                 when (state) {
                     is UploadState.Success -> {
-                        repo.publishImageStory(current, state.downloadUrl, caption)
+                        repo.publishImageStory(
+                            author = current,
+                            mediaUrl = state.downloadUrl,
+                            caption = caption,
+                            friendUids = friendUids.value.toList()
+                        )
                             .onSuccess {
-                                _actionMessage.value = "Story shared!"
+                                _actionMessage.value = "Story shared with friends!"
                                 onComplete()
                             }
                             .onFailure {
@@ -637,9 +650,14 @@ class MainViewModel(
         if (_isPublishingStory.value) return
         viewModelScope.launch {
             _isPublishingStory.value = true
-            repo.publishTextStory(current, text, gradientIndex)
+            repo.publishTextStory(
+                author = current,
+                text = text,
+                gradientIndex = gradientIndex,
+                friendUids = friendUids.value.toList()
+            )
                 .onSuccess {
-                    _actionMessage.value = "Story shared!"
+                    _actionMessage.value = "Story shared with friends!"
                     onComplete()
                 }
                 .onFailure {
