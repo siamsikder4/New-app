@@ -46,9 +46,17 @@ class CallRepository(
                 snapshot.toObjects(VoiceCallSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     .filter { call ->
                         val ageMs = nowMs - (call.createdAt?.toDate()?.time ?: nowMs)
-                        call.calleeId == uid &&
-                            call.callStatus == CallStatus.RINGING &&
-                            ageMs < 75_000L
+                        val isTarget = if (call.groupCall) {
+                            call.callerId != uid && !call.activeParticipantUids.contains(uid)
+                        } else {
+                            call.calleeId == uid
+                        }
+                        val validStatus = if (call.groupCall) {
+                            call.callStatus == CallStatus.RINGING || call.callStatus == CallStatus.ACTIVE
+                        } else {
+                            call.callStatus == CallStatus.RINGING
+                        }
+                        isTarget && validStatus && ageMs < 90_000L
                     }
                     .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
             }
@@ -99,6 +107,56 @@ class CallRepository(
                 "status" to CallStatus.RINGING.name,
                 "callerMuted" to false,
                 "calleeMuted" to false,
+                "groupCall" to false,
+                "mutedUids" to emptyList<String>(),
+                "activeParticipantUids" to listOf(uid),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            ).filterValues { it != null } as Map<String, Any>
+
+            docRef.set(payload).await()
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun startGroupCall(
+        conversationId: String,
+        groupTitle: String,
+        groupPhotoUrl: String?,
+        caller: UserProfile,
+        participantUids: List<String>,
+        callType: CallType,
+    ): Result<String> {
+        val docRef = db.collection("calls").document()
+        return try {
+            val uid = requireUserId()
+            val participants = (listOf(uid) + participantUids).distinct().take(32)
+            if (participants.size < 2) {
+                return Result.failure(IllegalArgumentException("Group needs at least 2 members to start a call."))
+            }
+            val safeTitle = groupTitle.ifBlank { "Group Call" }.take(80)
+            val payload = mutableMapOf<String, Any?>(
+                "conversationId" to conversationId,
+                "callerId" to uid,
+                "callerName" to caller.displayName.ifBlank { caller.username.ifBlank { "User" } }.take(80),
+                "callerPhotoUrl" to caller.photoUrl?.takeIf { it.isNotBlank() },
+                "calleeId" to conversationId,
+                "calleeName" to safeTitle,
+                "calleePhotoUrl" to groupPhotoUrl?.takeIf { it.isNotBlank() },
+                "participantUids" to participants,
+                "callType" to callType.name,
+                "status" to CallStatus.RINGING.name,
+                "callerMuted" to false,
+                "calleeMuted" to false,
+                "groupCall" to true,
+                "groupTitle" to safeTitle,
+                "mutedUids" to emptyList<String>(),
+                "activeParticipantUids" to listOf(uid),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp(),
             ).filterValues { it != null } as Map<String, Any>
@@ -114,12 +172,13 @@ class CallRepository(
     }
 
     suspend fun answerCall(callId: String): Result<Unit> {
-        requireUserId()
+        val uid = requireUserId()
         val docRef = db.collection("calls").document(callId)
         return try {
             docRef.update(
                 mapOf(
                     "status" to CallStatus.ACTIVE.name,
+                    "activeParticipantUids" to FieldValue.arrayUnion(uid),
                     "startedAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
@@ -176,15 +235,18 @@ class CallRepository(
 
     suspend fun setMuted(call: VoiceCallSession, muted: Boolean): Result<Unit> {
         val uid = requireUserId()
-        val field = if (uid == call.callerId) "callerMuted" else "calleeMuted"
         val docRef = db.collection("calls").document(call.id)
         return try {
-            docRef.update(
-                mapOf(
-                    field to muted,
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                )
-            ).await()
+            val updates = mutableMapOf<String, Any>(
+                "mutedUids" to if (muted) FieldValue.arrayUnion(uid) else FieldValue.arrayRemove(uid),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            if (uid == call.callerId) {
+                updates["callerMuted"] = muted
+            } else if (uid == call.calleeId) {
+                updates["calleeMuted"] = muted
+            }
+            docRef.update(updates).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -272,6 +334,21 @@ class CallRepository(
             .catch { error ->
                 if (error is CancellationException) throw error
                 emit(null)
+            }
+
+    fun observeRemoteVideoFramesMap(callId: String, currentUid: String): Flow<Map<String, CallVideoFrame>> =
+        db.collection("calls").document(callId).collection("videoFrames")
+            .whereArrayContains("participantUids", currentUid)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(CallVideoFrame::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .filter { it.senderId != currentUid && it.data.isNotBlank() }
+                    .groupBy { it.senderId }
+                    .mapValues { (_, frames) -> frames.maxBy { it.seq } }
+            }
+            .catch { error ->
+                if (error is CancellationException) throw error
+                emit(emptyMap())
             }
 
     suspend fun cleanupCallFrames(callId: String, currentUid: String) {

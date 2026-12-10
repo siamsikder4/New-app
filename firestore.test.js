@@ -1007,5 +1007,132 @@ test("Story VIDEO media and storyMedia chunks enforce friend-only visibility and
   );
 });
 
+test("Secret reveal messages, message pinning, chat list pin/mute, and group calls follow security rules", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const groupId = "group_features_1";
+  const t1 = pastDate(8000);
+
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc(groupId).set({
+      type: "GROUP",
+      title: "VIP Lounge",
+      createdBy: ALICE_UID,
+      participantUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      adminUids: [ALICE_UID],
+      lastMessageText: "Group started",
+      lastMessageType: "SYSTEM",
+      lastMessageSenderId: ALICE_UID,
+      lastMessageAt: t1,
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0, [CHARLIE_UID]: 0 },
+      pinnedBy: [],
+      mutedBy: [],
+      createdAt: t1,
+      updatedAt: t1,
+    })
+  );
+
+  // Secret & forwarded message creation
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc(groupId).collection("messages").doc("msg_secret_1").set({
+      participantUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      type: "TEXT",
+      text: "Top secret surprise!",
+      readBy: [ALICE_UID],
+      reactions: {},
+      secret: true,
+      revealedBy: [ALICE_UID],
+      forwarded: true,
+      edited: false,
+      deleted: false,
+      createdAt: pastDate(5000),
+      updatedAt: pastDate(5000),
+    })
+  );
+
+  // Bob reveals the secret message for himself
+  await assertSucceeds(
+    bobDb.collection("conversations").doc(groupId).collection("messages").doc("msg_secret_1").update({
+      revealedBy: [ALICE_UID, BOB_UID],
+      updatedAt: pastDate(4000),
+    })
+  );
+
+  // Bob cannot alter text while revealing or strip Alice from revealedBy
+  await assertFails(
+    bobDb.collection("conversations").doc(groupId).collection("messages").doc("msg_secret_1").update({
+      revealedBy: [BOB_UID],
+      updatedAt: pastDate(3500),
+    })
+  );
+
+  // Participant pins a message & toggles chat list pin/mute
+  await assertSucceeds(
+    bobDb.collection("conversations").doc(groupId).update({
+      pinnedMessageId: "msg_secret_1",
+      pinnedMessagePreview: "Top secret surprise!",
+      pinnedMessageSender: "Alice",
+      updatedAt: pastDate(3000),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("conversations").doc(groupId).update({
+      pinnedBy: [BOB_UID],
+      updatedAt: pastDate(2500),
+    })
+  );
+  await assertSucceeds(
+    charlieDb.collection("conversations").doc(groupId).update({
+      mutedBy: [CHARLIE_UID],
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Group Call session with 3 participants
+  const groupCallId = "gcall_1";
+  await assertSucceeds(
+    aliceDb.collection("calls").doc(groupCallId).set({
+      conversationId: groupId,
+      callerId: ALICE_UID,
+      callerName: "Alice",
+      calleeId: groupId,
+      calleeName: "VIP Lounge",
+      participantUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      callType: "VIDEO",
+      status: "RINGING",
+      callerMuted: false,
+      calleeMuted: false,
+      groupCall: true,
+      groupTitle: "VIP Lounge",
+      mutedUids: [],
+      activeParticipantUids: [ALICE_UID],
+      createdAt: pastDate(2000),
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Bob & Charlie join and mute themselves
+  await assertSucceeds(
+    bobDb.collection("calls").doc(groupCallId).update({
+      status: "ACTIVE",
+      activeParticipantUids: [ALICE_UID, BOB_UID],
+      mutedUids: [BOB_UID],
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    charlieDb.collection("calls").doc(groupCallId).collection("videoFrames").doc(CHARLIE_UID).set({
+      participantUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      senderId: CHARLIE_UID,
+      seq: 1,
+      data: "GGGG",
+      createdAt: pastDate(500),
+    })
+  );
+});
+
 
 

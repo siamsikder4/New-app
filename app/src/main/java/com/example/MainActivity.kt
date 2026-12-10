@@ -1,10 +1,13 @@
 package com.example
 
 import android.Manifest
+import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -159,6 +162,8 @@ class MainActivity : ComponentActivity() {
 
     private var deepLinkConversationId by mutableStateOf<String?>(null)
     private var deepLinkCallId by mutableStateOf<String?>(null)
+    private var isInPipModeState by mutableStateOf(false)
+    private var hasActiveCallForPip by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -195,11 +200,37 @@ class MainActivity : ComponentActivity() {
                                 pendingConversationId = deepLinkConversationId,
                                 onConsumedPendingConversation = { deepLinkConversationId = null },
                                 pendingCallId = deepLinkCallId,
-                                onConsumedPendingCall = { deepLinkCallId = null }
+                                onConsumedPendingCall = { deepLinkCallId = null },
+                                isInPipMode = isInPipModeState,
+                                onEnterPip = { enterCallPipMode() },
+                                onActiveCallStateChanged = { active -> hasActiveCallForPip = active }
                             )
                         }
                     }
                 }
+            }
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (hasActiveCallForPip && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            enterCallPipMode()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPipModeState = isInPictureInPictureMode
+    }
+
+    private fun enterCallPipMode() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isInPipModeState) {
+            runCatching {
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(Rational(9, 16))
+                    .build()
+                enterPictureInPictureMode(params)
             }
         }
     }
@@ -289,6 +320,9 @@ fun AppNavigation(
     onConsumedPendingConversation: () -> Unit,
     pendingCallId: String?,
     onConsumedPendingCall: () -> Unit,
+    isInPipMode: Boolean = false,
+    onEnterPip: () -> Unit = {},
+    onActiveCallStateChanged: (Boolean) -> Unit = {},
 ) {
     val auth = remember { Firebase.auth }
     var currentUser by remember { mutableStateOf(auth.currentUser) }
@@ -321,6 +355,9 @@ fun AppNavigation(
                     onConsumedPendingConversation = onConsumedPendingConversation,
                     pendingCallId = pendingCallId,
                     onConsumedPendingCall = onConsumedPendingCall,
+                    isInPipMode = isInPipMode,
+                    onEnterPip = onEnterPip,
+                    onActiveCallStateChanged = onActiveCallStateChanged,
                     onSignedOut = { currentUser = auth.currentUser }
                 )
             }
@@ -337,6 +374,9 @@ private fun AuthenticatedShongiApp(
     onConsumedPendingConversation: () -> Unit,
     pendingCallId: String?,
     onConsumedPendingCall: () -> Unit,
+    isInPipMode: Boolean,
+    onEnterPip: () -> Unit,
+    onActiveCallStateChanged: (Boolean) -> Unit,
     onSignedOut: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -431,12 +471,17 @@ private fun AuthenticatedShongiApp(
     }
 
     val profileState by mainViewModel.currentUserProfile.collectAsStateWithLifecycle()
+    val peerProfiles by mainViewModel.peerProfiles.collectAsStateWithLifecycle()
     val incomingCalls by mainViewModel.incomingCalls.collectAsStateWithLifecycle()
     val userLikes by mainViewModel.userLikes.collectAsStateWithLifecycle()
     val likesReceivedCount = remember(userLikes, currentUserId) {
         userLikes.count { it.toUid == currentUserId }
     }
     var activeCallId by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(activeCallId) {
+        onActiveCallStateChanged(activeCallId != null)
+    }
 
     LaunchedEffect(pendingCallId) {
         if (!pendingCallId.isNullOrBlank()) {
@@ -807,6 +852,7 @@ private fun AuthenticatedShongiApp(
                                         viewModel = detailViewModel,
                                         currentUser = profile,
                                         appPreferences = appPrefs,
+                                        peerProfiles = peerProfiles,
                                         onBack = { navController.popBackStack() },
                                         onOpenGroupInfo = { cid -> navController.navigate(GroupInfoRoute(cid)) },
                                         onOpenUserProfile = { uid -> navController.navigate(UserProfileViewRoute(uid)) },
@@ -814,6 +860,14 @@ private fun AuthenticatedShongiApp(
                                             mainViewModel.startCallWithPeer(
                                                 conversationId = route.conversationId,
                                                 peer = peer,
+                                                callType = callType
+                                            ) { newCallId ->
+                                                activeCallId = newCallId
+                                            }
+                                        },
+                                        onStartGroupCall = { conversation, callType ->
+                                            mainViewModel.startGroupCall(
+                                                conversation = conversation,
                                                 callType = callType
                                             ) { newCallId ->
                                                 activeCallId = newCallId
@@ -940,6 +994,9 @@ private fun AuthenticatedShongiApp(
                             callId = currentCallId,
                             currentUserId = currentUserId,
                             callRepository = callRepository,
+                            memberProfiles = peerProfiles,
+                            isInPipMode = isInPipMode,
+                            onEnterPip = onEnterPip,
                             onCallClosed = { summary, conversationId ->
                                 activeCallId = null
                                 if (!summary.isNullOrBlank() && !conversationId.isNullOrBlank()) {

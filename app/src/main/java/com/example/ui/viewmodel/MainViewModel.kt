@@ -852,6 +852,53 @@ class MainViewModel(
         }
     }
 
+    fun startGroupCall(
+        conversation: Conversation,
+        callType: CallType,
+        onCallStarted: (callId: String) -> Unit,
+    ) {
+        val current = (currentUserProfile.value as? UiState.Success)?.data ?: return
+        val repo = callRepository ?: return
+        viewModelScope.launch {
+            repo.startGroupCall(
+                conversationId = conversation.id,
+                groupTitle = conversation.title.ifBlank { "Group Call" },
+                groupPhotoUrl = conversation.photoUrl,
+                caller = current,
+                participantUids = conversation.participantUids,
+                callType = callType,
+            ).onSuccess { callId ->
+                onCallStarted(callId)
+            }.onFailure { err ->
+                _actionMessage.value = err.localizedMessage ?: "Failed to start group call."
+            }
+        }
+    }
+
+    fun toggleConversationPinned(conversation: Conversation) {
+        viewModelScope.launch {
+            chatRepository.toggleConversationPinned(conversation)
+                .onSuccess { nowPinned ->
+                    _actionMessage.value = if (nowPinned) "Chat pinned to top." else "Chat unpinned."
+                }
+                .onFailure {
+                    _actionMessage.value = it.localizedMessage ?: "Could not update pin state."
+                }
+        }
+    }
+
+    fun toggleConversationMuted(conversation: Conversation) {
+        viewModelScope.launch {
+            chatRepository.toggleConversationMuted(conversation)
+                .onSuccess { nowMuted ->
+                    _actionMessage.value = if (nowMuted) "Notifications muted for chat." else "Notifications unmuted."
+                }
+                .onFailure {
+                    _actionMessage.value = it.localizedMessage ?: "Could not update mute state."
+                }
+        }
+    }
+
     fun acceptIncomingCall(callId: String, onAccepted: () -> Unit) {
         val repo = callRepository ?: return
         viewModelScope.launch {

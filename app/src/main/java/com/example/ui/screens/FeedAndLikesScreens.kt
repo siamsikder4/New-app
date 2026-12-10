@@ -1912,7 +1912,6 @@ fun LikesScreen(
                             modifier = Modifier
                                 .animateItem()
                                 .fillMaxWidth()
-                                .bouncyPress()
                                 .clip(RoundedCornerShape(20.dp))
                                 .clickable { onOpenUserProfile(peerUid) }
                         ) {

@@ -1,11 +1,21 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,11 +42,20 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PersonSearch
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontStyle
+import kotlin.math.abs
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -392,15 +411,20 @@ fun ChatsListScreen(
                                             contentType = { "conversation_row" }
                                         ) { conversation ->
                                             val peer = conversation.peerUid(currentUser.uid)?.let { peerProfiles[it] }
-                                            ConversationRowCard(
-                                                conversation = conversation,
-                                                currentUserId = currentUser.uid,
-                                                peer = peer,
-                                                onClick = { onOpenConversation(conversation.id) },
-                                                modifier = Modifier
-                                                    .animateItem()
-                                                    .bouncyPress()
-                                            )
+                                            SwipeToPinMuteContainer(
+                                                isPinned = conversation.isPinnedBy(currentUser.uid),
+                                                isMuted = conversation.isMutedBy(currentUser.uid),
+                                                onTogglePin = { viewModel.toggleConversationPinned(conversation) },
+                                                onToggleMute = { viewModel.toggleConversationMuted(conversation) },
+                                                modifier = Modifier.animateItem()
+                                            ) {
+                                                ConversationRowCard(
+                                                    conversation = conversation,
+                                                    currentUserId = currentUser.uid,
+                                                    peer = peer,
+                                                    onClick = { onOpenConversation(conversation.id) }
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -497,6 +521,23 @@ private fun OliveStoriesAndMatchesStrip(
             }
     }
 
+    val hasAnyUnseen = remember(myStories, storyAuthors) {
+        myStories.isNotEmpty() || storyAuthors.any { it.hasUnseen }
+    }
+    val ringRotation by if (hasAnyUnseen) {
+        rememberInfiniteTransition(label = "olive_story_ring").animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 5200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "olive_ring_angle"
+        )
+    } else {
+        remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    }
+
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
             text = if (recentMatches.isNotEmpty() || storyAuthors.isNotEmpty()) "Recent Stories & Matches" else "Stories",
@@ -509,54 +550,51 @@ private fun OliveStoriesAndMatchesStrip(
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Your Story Card (Rounded Square matching mockup)
+            // Your Story Card with Circular Progress Ring
             item(key = "your_story_card", contentType = "story_tile") {
                 val hasMine = myStories.isNotEmpty()
-                val model = rememberCoilImageModel(currentUser.photoUrl)
+                val ringBrush = if (hasMine) {
+                    Brush.sweepGradient(listOf(WarmButterGold, Color(0xFF34D399), Color(0xFF38BDF8), WarmButterGold))
+                } else {
+                    Brush.linearGradient(listOf(Color.White.copy(alpha = 0.45f), Color.White.copy(alpha = 0.45f)))
+                }
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .width(68.dp)
-                        .bouncyPress()
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable {
                             if (hasMine) onOpenAuthorStories(currentUser.uid) else onAddStoryClick()
                         }
                         .testTag("your_story_button")
                 ) {
                     Box(
-                        modifier = Modifier
-                            .size(66.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .border(
-                                width = if (hasMine) 2.5.dp else 1.2.dp,
-                                color = if (hasMine) WarmButterGold else Color.White.copy(alpha = 0.45f),
-                                shape = RoundedCornerShape(18.dp)
-                            )
-                            .background(Color.White.copy(alpha = 0.16f)),
+                        modifier = Modifier.size(66.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (!currentUser.photoUrl.isNullOrBlank()) {
-                            AsyncImage(
-                                model = model,
-                                contentDescription = "Your story",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Text(
-                                text = currentUser.displayName.take(2).uppercase(),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        }
+                        Box(
+                            modifier = Modifier
+                                .size(66.dp)
+                                .graphicsLayer { if (hasMine) rotationZ = ringRotation }
+                                .clip(CircleShape)
+                                .border(
+                                    width = if (hasMine) 2.5.dp else 1.2.dp,
+                                    brush = ringBrush,
+                                    shape = CircleShape
+                                )
+                        )
+                        UserAvatar(
+                            photoUrl = currentUser.photoUrl,
+                            displayName = currentUser.displayName,
+                            size = 56.dp
+                        )
                         if (myTotalViews > 0) {
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
                                 color = Color.Black.copy(alpha = 0.65f),
                                 modifier = Modifier
                                     .align(Alignment.TopStart)
-                                    .padding(4.dp)
+                                    .padding(2.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
@@ -580,10 +618,10 @@ private fun OliveStoriesAndMatchesStrip(
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
-                                .padding(4.dp)
                                 .size(22.dp)
                                 .clip(CircleShape)
                                 .background(WarmButterGold)
+                                .border(1.5.dp, OliveHeaderGreen, CircleShape)
                                 .clickable(onClick = onAddStoryClick),
                             contentAlignment = Alignment.Center
                         ) {
@@ -606,55 +644,52 @@ private fun OliveStoriesAndMatchesStrip(
                 }
             }
 
-            // Peer Stories
+            // Peer Stories with Circular Progress Ring
             items(
                 items = storyAuthors,
                 key = { "story_${it.uid}" },
                 contentType = { "story_tile" }
             ) { author ->
-                val model = rememberCoilImageModel(author.photoUrl)
+                val ringBrush = if (author.hasUnseen) {
+                    Brush.sweepGradient(listOf(WarmButterGold, Color(0xFFEC4899), Color(0xFF38BDF8), WarmButterGold))
+                } else {
+                    Brush.linearGradient(listOf(Color.White.copy(alpha = 0.4f), Color.White.copy(alpha = 0.4f)))
+                }
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .width(68.dp)
-                        .bouncyPress()
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable { onOpenAuthorStories(author.uid) }
                         .testTag("story_avatar_${author.uid}")
                 ) {
                     Box(
-                        modifier = Modifier
-                            .size(66.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .border(
-                                width = if (author.hasUnseen) 2.5.dp else 1.2.dp,
-                                color = if (author.hasUnseen) WarmButterGold else Color.White.copy(alpha = 0.45f),
-                                shape = RoundedCornerShape(18.dp)
-                            )
-                            .background(Color.White.copy(alpha = 0.16f)),
+                        modifier = Modifier.size(66.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (!author.photoUrl.isNullOrBlank()) {
-                            AsyncImage(
-                                model = model,
-                                contentDescription = author.name,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Text(
-                                text = author.name.take(2).uppercase(),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        }
+                        Box(
+                            modifier = Modifier
+                                .size(66.dp)
+                                .graphicsLayer { if (author.hasUnseen) rotationZ = ringRotation }
+                                .clip(CircleShape)
+                                .border(
+                                    width = if (author.hasUnseen) 2.5.dp else 1.3.dp,
+                                    brush = ringBrush,
+                                    shape = CircleShape
+                                )
+                        )
+                        UserAvatar(
+                            photoUrl = author.photoUrl,
+                            displayName = author.name,
+                            size = 56.dp
+                        )
                         if (author.totalViews > 0) {
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
                                 color = Color.Black.copy(alpha = 0.65f),
                                 modifier = Modifier
                                     .align(Alignment.TopStart)
-                                    .padding(4.dp)
+                                    .padding(2.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
@@ -696,37 +731,26 @@ private fun OliveStoriesAndMatchesStrip(
                 key = { "recent_match_${it.uid}" },
                 contentType = { "match_tile" }
             ) { matchPeer ->
-                val model = rememberCoilImageModel(matchPeer.photoUrl)
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .width(68.dp)
-                        .bouncyPress()
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable { onOpenMatchChat(matchPeer) }
                 ) {
                     Box(
                         modifier = Modifier
                             .size(66.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .border(1.5.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(18.dp))
-                            .background(Color.White.copy(alpha = 0.18f)),
+                            .clip(CircleShape)
+                            .border(1.5.dp, Color.White.copy(alpha = 0.65f), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (!matchPeer.photoUrl.isNullOrBlank()) {
-                            AsyncImage(
-                                model = model,
-                                contentDescription = matchPeer.displayName,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Text(
-                                text = matchPeer.displayName.take(2).uppercase(),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        }
+                        UserAvatar(
+                            photoUrl = matchPeer.photoUrl,
+                            displayName = matchPeer.displayName,
+                            size = 56.dp,
+                            isOnline = matchPeer.isEffectivelyOnline()
+                        )
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
@@ -738,6 +762,119 @@ private fun OliveStoriesAndMatchesStrip(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SwipeToPinMuteContainer(
+    isPinned: Boolean,
+    isMuted: Boolean,
+    onTogglePin: () -> Unit,
+    onToggleMute: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val offsetX = remember { Animatable(0f) }
+    val thresholdPx = with(density) { 74.dp.toPx() }
+    val maxDragPx = with(density) { 108.dp.toPx() }
+    var hapticFired by remember { mutableStateOf(false) }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .pointerInput(isPinned, isMuted) {
+                detectHorizontalDragGestures(
+                    onDragStart = { hapticFired = false },
+                    onDragEnd = {
+                        val current = offsetX.value
+                        if (current >= thresholdPx) {
+                            onTogglePin()
+                        } else if (current <= -thresholdPx) {
+                            onToggleMute()
+                        }
+                        scope.launch {
+                            offsetX.animateTo(
+                                targetValue = 0f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                    stiffness = Spring.StiffnessMedium
+                                )
+                            )
+                        }
+                    },
+                    onDragCancel = {
+                        scope.launch {
+                            offsetX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy))
+                        }
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                        val next = (offsetX.value + dragAmount).coerceIn(-maxDragPx, maxDragPx)
+                        if (abs(next) > 3f) change.consume()
+                        if (!hapticFired && abs(next) >= thresholdPx) {
+                            hapticFired = true
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        }
+                        scope.launch { offsetX.snapTo(next) }
+                    }
+                )
+            }
+    ) {
+        val current = offsetX.value
+        if (current > 4f) {
+            Row(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(Color(0xFF059669).copy(alpha = (current / thresholdPx).coerceIn(0.25f, 0.92f)))
+                    .padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Start
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PushPin,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (isPinned) "Unpin" else "Pin",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        } else if (current < -4f) {
+            Row(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(Color(0xFFD97706).copy(alpha = (-current / thresholdPx).coerceIn(0.25f, 0.92f)))
+                    .padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End
+            ) {
+                Text(
+                    text = if (isMuted) "Unmute" else "Mute",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Icon(
+                    imageVector = if (isMuted) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsOff,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        Box(modifier = Modifier.graphicsLayer { translationX = offsetX.value }) {
+            content()
         }
     }
 }
@@ -828,6 +965,24 @@ private fun ConversationRowCard(
                         }
                     }
                     Spacer(modifier = Modifier.width(8.dp))
+                    if (conversation.isPinnedBy(currentUserId)) {
+                        Icon(
+                            imageVector = Icons.Rounded.PushPin,
+                            contentDescription = "Pinned chat",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                    }
+                    if (conversation.isMutedBy(currentUserId)) {
+                        Icon(
+                            imageVector = Icons.Rounded.NotificationsOff,
+                            contentDescription = "Muted chat",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                    }
                     Text(
                         text = timeLabel,
                         style = MaterialTheme.typography.labelSmall,

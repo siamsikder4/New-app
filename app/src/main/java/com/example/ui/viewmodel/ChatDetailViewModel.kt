@@ -41,6 +41,7 @@ data class PaginatedMessagesState(
     val visibleMessages: List<ChatMessage> = emptyList(),
     val hasOlderMessages: Boolean = false,
     val totalCount: Int = 0,
+    val searchMatchIds: List<String> = emptyList(),
 )
 
 class ChatDetailViewModel(
@@ -65,6 +66,18 @@ class ChatDetailViewModel(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
                 initialValue = UiState.Loading
+            )
+
+    val userConversations: StateFlow<List<Conversation>> =
+        chatRepository.observeConversations(currentUserId)
+            .catch { error ->
+                unwrapFirestoreError(error)
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = emptyList()
             )
 
     private val allMessages: StateFlow<UiState<List<ChatMessage>>> =
@@ -95,18 +108,24 @@ class ChatDetailViewModel(
             is UiState.Error -> msgState
             is UiState.Success -> {
                 val q = search.trim().lowercase()
-                val baseList = if (q.isEmpty()) {
-                    msgState.data
+                val fullList = msgState.data
+                val matchIds = if (q.isEmpty()) {
+                    emptyList()
                 } else {
-                    msgState.data.filter { !it.deleted && (it.text.lowercase().contains(q) || (it.mediaName?.lowercase()?.contains(q) == true)) }
+                    fullList.filter {
+                        !it.deleted &&
+                            (!it.secret || it.isRevealedFor(currentUserId)) &&
+                            (it.text.lowercase().contains(q) || (it.mediaName?.lowercase()?.contains(q) == true))
+                    }.map { it.id }
                 }
-                val total = baseList.size
-                val visible = if (total > limit) baseList.takeLast(limit) else baseList
+                val total = fullList.size
+                val visible = if (total > limit) fullList.takeLast(limit) else fullList
                 UiState.Success(
                     PaginatedMessagesState(
                         visibleMessages = visible,
                         hasOlderMessages = total > limit,
-                        totalCount = total
+                        totalCount = total,
+                        searchMatchIds = matchIds,
                     )
                 )
             }
@@ -222,6 +241,16 @@ class ChatDetailViewModel(
         _pageLimit.value += PAGE_SIZE
     }
 
+    fun ensureMessageLoaded(messageId: String) {
+        val full = (allMessages.value as? UiState.Success)?.data ?: return
+        val idx = full.indexOfFirst { it.id == messageId }
+        if (idx < 0) return
+        val requiredLimit = full.size - idx
+        if (requiredLimit > _pageLimit.value) {
+            _pageLimit.value = requiredLimit + 5
+        }
+    }
+
     fun updateSearchQuery(query: String) {
         _inChatSearchQuery.value = query
     }
@@ -265,6 +294,7 @@ class ChatDetailViewModel(
     fun sendTextOrSaveEdit(
         text: String,
         sender: UserProfile,
+        secret: Boolean = false,
         onSendFailed: (String) -> Unit = {},
     ) {
         if (text.trim().isEmpty()) return
@@ -296,6 +326,7 @@ class ChatDetailViewModel(
                 type = MessageType.TEXT,
                 text = text,
                 replyTo = reply,
+                secret = secret,
             ).onSuccess {
                 _replyingTo.value = null
             }.onFailure {
@@ -312,6 +343,7 @@ class ChatDetailViewModel(
         caption: String,
         sender: UserProfile,
         audioDurationMs: Long? = null,
+        secret: Boolean = false,
     ) {
         val category = when (messageType) {
             MessageType.IMAGE -> MediaCategory.IMAGE
@@ -353,6 +385,7 @@ class ChatDetailViewModel(
                             mediaMimeType = state.mimeType,
                             audioDurationMs = audioDurationMs,
                             replyTo = reply,
+                            secret = secret,
                         ).onSuccess {
                             _replyingTo.value = null
                         }.onFailure {
@@ -374,6 +407,49 @@ class ChatDetailViewModel(
         viewModelScope.launch {
             chatRepository.deleteMessage(conversationId, messageId)
                 .onFailure { _statusMessage.value = it.localizedMessage ?: "Failed to delete message" }
+        }
+    }
+
+    fun deleteMessages(messageIds: List<String>) {
+        if (messageIds.isEmpty()) return
+        viewModelScope.launch {
+            messageIds.forEach { id ->
+                chatRepository.deleteMessage(conversationId, id)
+            }
+        }
+    }
+
+    fun revealSecretMessage(messageId: String) {
+        viewModelScope.launch {
+            chatRepository.revealSecretMessage(conversationId, messageId)
+                .onFailure { _statusMessage.value = it.localizedMessage ?: "Failed to reveal message" }
+        }
+    }
+
+    fun pinMessage(message: ChatMessage?) {
+        viewModelScope.launch {
+            chatRepository.pinMessage(conversationId, message)
+                .onSuccess {
+                    _statusMessage.value = if (message == null) "Message unpinned." else "Message pinned to chat."
+                }
+                .onFailure { _statusMessage.value = it.localizedMessage ?: "Failed to update pinned message" }
+        }
+    }
+
+    fun forwardMessages(
+        targetConversations: List<Conversation>,
+        messages: List<ChatMessage>,
+        sender: UserProfile,
+        onDone: (Int) -> Unit = {},
+    ) {
+        if (targetConversations.isEmpty() || messages.isEmpty()) return
+        viewModelScope.launch {
+            chatRepository.forwardMessages(targetConversations, messages, sender)
+                .onSuccess { count ->
+                    _statusMessage.value = if (count > 0) "Forwarded $count message(s)." else "Nothing to forward."
+                    onDone(count)
+                }
+                .onFailure { _statusMessage.value = it.localizedMessage ?: "Forward failed" }
         }
     }
 

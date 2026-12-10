@@ -393,10 +393,13 @@ fun WhatsAppVoiceRecorderBar(
     amplitudes: List<Float>,
     isDiscarding: Boolean,
     isLocked: Boolean,
-    slideCancelFraction: Float,
+    isPaused: Boolean = false,
+    slideCancelFraction: Float = 0f,
+    lockUpFraction: Float = 0f,
     onRequestDiscard: () -> Unit,
     onDiscardComplete: () -> Unit,
     onLockClick: () -> Unit,
+    onTogglePauseResume: () -> Unit = {},
     onSendClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -407,7 +410,7 @@ fun WhatsAppVoiceRecorderBar(
     val pulseTransition = rememberInfiniteTransition(label = "whatsapp_mic_pulse")
     val micPulse by pulseTransition.animateFloat(
         initialValue = 0.88f,
-        targetValue = 1.24f,
+        targetValue = if (isPaused) 1f else 1.26f,
         animationSpec = infiniteRepeatable(
             animation = tween(550, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
@@ -425,9 +428,14 @@ fun WhatsAppVoiceRecorderBar(
     )
 
     val cancelScale by animateFloatAsState(
-        targetValue = 1f + slideCancelFraction.coerceIn(0f, 1f) * 0.35f,
+        targetValue = 1f + slideCancelFraction.coerceIn(0f, 1f) * 0.42f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
         label = "cancel_trash_scale"
+    )
+    val lockScale by animateFloatAsState(
+        targetValue = 1f + lockUpFraction.coerceIn(0f, 1f) * 0.3f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+        label = "lock_indicator_scale"
     )
 
     VaporizeContainer(
@@ -440,7 +448,7 @@ fun WhatsAppVoiceRecorderBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -449,13 +457,13 @@ fun WhatsAppVoiceRecorderBar(
                 enabled = !isDiscarding,
                 onClick = onRequestDiscard,
                 modifier = Modifier
-                    .size(42.dp)
+                    .size(44.dp)
                     .graphicsLayer {
                         scaleX = cancelScale
                         scaleY = cancelScale
                     }
                     .clip(CircleShape)
-                    .background(errorColor.copy(alpha = 0.12f))
+                    .background(errorColor.copy(alpha = 0.14f + slideCancelFraction.coerceIn(0f, 1f) * 0.18f))
                     .testTag("discard_recording_button")
             ) {
                 Icon(
@@ -465,35 +473,47 @@ fun WhatsAppVoiceRecorderBar(
                 )
             }
 
-            // Pulsing red recording dot + duration
+            // Pulsing red recording dot (or paused indicator) + duration
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Box(contentAlignment = Alignment.Center, modifier = Modifier.size(16.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .size(14.dp)
-                            .graphicsLayer {
-                                scaleX = micPulse
-                                scaleY = micPulse
-                            }
-                            .clip(CircleShape)
-                            .background(errorColor.copy(alpha = 0.26f))
-                    )
+                    if (!isPaused) {
+                        Box(
+                            modifier = Modifier
+                                .size(14.dp)
+                                .graphicsLayer {
+                                    scaleX = micPulse
+                                    scaleY = micPulse
+                                }
+                                .clip(CircleShape)
+                                .background(errorColor.copy(alpha = 0.26f))
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .size(9.dp)
                             .clip(CircleShape)
-                            .background(errorColor)
+                            .background(if (isPaused) Color(0xFFF59E0B) else errorColor)
                     )
                 }
-                Text(
-                    text = ChatDateFormatter.formatDuration(recordingMs),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                Column {
+                    Text(
+                        text = ChatDateFormatter.formatDuration(recordingMs),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (isPaused) {
+                        Text(
+                            text = "Paused",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFD97706),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
             }
 
             // Live scrolling amplitude equalizer bars (WhatsApp voice recording wave)
@@ -501,11 +521,11 @@ fun WhatsAppVoiceRecorderBar(
                 modifier = Modifier
                     .weight(1f)
                     .height(28.dp)
-                    .padding(horizontal = 4.dp)
+                    .padding(horizontal = 2.dp)
             ) {
                 val w = size.width
                 val h = size.height
-                val barCount = 24
+                val barCount = 22
                 val slotW = w / barCount
                 val barW = (slotW * 0.56f).coerceIn(2.dp.toPx(), 4.dp.toPx())
                 val centerY = h / 2f
@@ -517,8 +537,13 @@ fun WhatsAppVoiceRecorderBar(
                     val barH = (h * 0.88f * amp).coerceIn(3.5.dp.toPx(), h)
                     val x = i * slotW + (slotW - barW) / 2f
                     val y = centerY - barH / 2f
+                    val barTint = when {
+                        isPaused && i >= offsetStart -> Color(0xFFD97706).copy(alpha = 0.78f)
+                        i >= offsetStart -> primaryColor
+                        else -> primaryColor.copy(alpha = 0.25f)
+                    }
                     drawRoundRect(
-                        color = if (i >= offsetStart) primaryColor else primaryColor.copy(alpha = 0.25f),
+                        color = barTint,
                         topLeft = Offset(x, y),
                         size = Size(barW, barH),
                         cornerRadius = CornerRadius(barW / 2f, barW / 2f)
@@ -530,36 +555,74 @@ fun WhatsAppVoiceRecorderBar(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
-                        .alpha((1f - slideCancelFraction * 0.8f).coerceIn(0.2f, 1f))
-                        .graphicsLayer { translationX = -slideCancelFraction * 24f }
+                        .alpha((1f - slideCancelFraction * 0.85f).coerceIn(0.18f, 1f))
+                        .graphicsLayer { translationX = -slideCancelFraction * 26f }
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
                         contentDescription = null,
-                        tint = secondaryColor.copy(alpha = 0.45f + shimmerX * 0.45f),
+                        tint = if (slideCancelFraction > 0.35f) errorColor else secondaryColor.copy(alpha = 0.45f + shimmerX * 0.45f),
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "Slide",
+                        text = if (slideCancelFraction > 0.55f) "Release" else "Slide",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Brush.horizontalGradient(
-                            colors = listOf(
-                                secondaryColor.copy(alpha = 0.5f),
-                                secondaryColor,
-                                secondaryColor.copy(alpha = 0.5f)
-                            )
-                        ).let { secondaryColor.copy(alpha = 0.6f + 0.35f * sin(shimmerX * PI).toFloat()) }
+                        fontWeight = if (slideCancelFraction > 0.55f) FontWeight.Bold else FontWeight.Medium,
+                        color = if (slideCancelFraction > 0.55f) {
+                            errorColor
+                        } else {
+                            secondaryColor.copy(alpha = 0.6f + 0.35f * sin(shimmerX * PI).toFloat())
+                        }
                     )
                 }
             }
 
-            if (!isLocked) {
+            if (isLocked) {
+                // Pause / Resume button in locked mode
+                IconButton(
+                    enabled = !isDiscarding,
+                    onClick = onTogglePauseResume,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isPaused) Color(0xFFF59E0B).copy(alpha = 0.18f)
+                            else MaterialTheme.colorScheme.surfaceVariant
+                        )
+                        .testTag("pause_resume_recording_button")
+                ) {
+                    AnimatedContent(
+                        targetState = isPaused,
+                        transitionSpec = {
+                            (scaleIn(spring()) + fadeIn(tween(120))) togetherWith
+                                (scaleOut(tween(100)) + fadeOut(tween(100)))
+                        },
+                        label = "record_pause_resume_morph"
+                    ) { paused ->
+                        Icon(
+                            imageVector = if (paused) Icons.Rounded.Mic else Icons.Rounded.Pause,
+                            contentDescription = if (paused) "Resume recording" else "Pause recording",
+                            tint = if (paused) Color(0xFFD97706) else primaryColor,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            } else {
                 IconButton(
                     onClick = onLockClick,
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(38.dp)
+                        .graphicsLayer {
+                            scaleX = lockScale
+                            scaleY = lockScale
+                            translationY = -lockUpFraction.coerceIn(0f, 1f) * 10f
+                        }
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .background(
+                            if (lockUpFraction > 0.4f) primaryColor.copy(alpha = 0.18f)
+                            else MaterialTheme.colorScheme.surfaceVariant
+                        )
+                        .testTag("lock_recording_button")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Lock,
@@ -572,7 +635,7 @@ fun WhatsAppVoiceRecorderBar(
 
             // Send Voice Note Button
             val sendBtnSize by animateDpAsState(
-                targetValue = if (isLocked) 48.dp else 46.dp,
+                targetValue = if (isLocked) 48.dp else 44.dp,
                 animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
                 label = "voice_send_size"
             )

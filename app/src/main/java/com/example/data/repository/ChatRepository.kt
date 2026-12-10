@@ -43,9 +43,12 @@ class ChatRepository(
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects(Conversation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    .sortedByDescending { conv ->
-                        conv.lastMessageAt ?: conv.updatedAt ?: conv.createdAt ?: Timestamp(0, 0)
-                    }
+                    .sortedWith(
+                        compareByDescending<Conversation> { it.isPinnedBy(uid) }
+                            .thenByDescending { conv ->
+                                conv.lastMessageAt ?: conv.updatedAt ?: conv.createdAt ?: Timestamp(0, 0)
+                            }
+                    )
             }
             .catch { error ->
                 if (error is CancellationException) throw error
@@ -304,6 +307,8 @@ class ChatRepository(
         mediaMimeType: String? = null,
         audioDurationMs: Long? = null,
         replyTo: ChatMessage? = null,
+        secret: Boolean = false,
+        forwarded: Boolean = false,
     ): Result<Unit> {
         var targetPath = "conversations/${conversation.id}/messages"
         return try {
@@ -337,6 +342,9 @@ class ChatRepository(
                 "replyToPreview" to replyTo?.let { previewForMessage(it).take(200) }?.takeIf { it.isNotBlank() },
                 "readBy" to listOf(uid),
                 "reactions" to emptyMap<String, String>(),
+                "secret" to secret,
+                "revealedBy" to if (secret) listOf(uid) else emptyList<String>(),
+                "forwarded" to forwarded,
                 "edited" to false,
                 "deleted" to false,
                 "createdAt" to FieldValue.serverTimestamp(),
@@ -345,13 +353,17 @@ class ChatRepository(
 
             msgRef.set(payload).await()
 
-            val preview = when (type) {
-                MessageType.TEXT -> trimmedText.take(120)
-                MessageType.IMAGE -> trimmedText.ifBlank { "Photo" }.take(120)
-                MessageType.VIDEO -> trimmedText.ifBlank { "Video" }.take(120)
-                MessageType.DOCUMENT -> mediaName?.take(120) ?: "Document"
-                MessageType.AUDIO -> "Voice message"
-                MessageType.SYSTEM -> trimmedText.take(120)
+            val preview = if (secret) {
+                "Secret message"
+            } else {
+                when (type) {
+                    MessageType.TEXT -> trimmedText.take(120)
+                    MessageType.IMAGE -> trimmedText.ifBlank { "Photo" }.take(120)
+                    MessageType.VIDEO -> trimmedText.ifBlank { "Video" }.take(120)
+                    MessageType.DOCUMENT -> mediaName?.take(120) ?: "Document"
+                    MessageType.AUDIO -> "Voice message"
+                    MessageType.SYSTEM -> trimmedText.take(120)
+                }
             }
 
             runCatching {
@@ -491,6 +503,148 @@ class ChatRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, msgRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun revealSecretMessage(
+        conversationId: String,
+        messageId: String,
+    ): Result<Unit> {
+        val uid = requireUserId()
+        val msgRef = db.collection("conversations").document(conversationId)
+            .collection("messages").document(messageId)
+        return try {
+            msgRef.update(
+                mapOf(
+                    "revealedBy" to FieldValue.arrayUnion(uid),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, msgRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun pinMessage(
+        conversationId: String,
+        message: ChatMessage?,
+    ): Result<Unit> {
+        requireUserId()
+        val convRef = db.collection("conversations").document(conversationId)
+        return try {
+            val updates = if (message == null) {
+                mapOf(
+                    "pinnedMessageId" to FieldValue.delete(),
+                    "pinnedMessagePreview" to FieldValue.delete(),
+                    "pinnedMessageSender" to FieldValue.delete(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            } else {
+                mapOf(
+                    "pinnedMessageId" to message.id.take(128),
+                    "pinnedMessagePreview" to previewForMessage(message).take(200),
+                    "pinnedMessageSender" to message.senderName.ifBlank { "Member" }.take(80),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            }
+            convRef.update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, convRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleConversationPinned(conversation: Conversation): Result<Boolean> {
+        val uid = requireUserId()
+        val currentlyPinned = conversation.isPinnedBy(uid)
+        val updated = if (currentlyPinned) {
+            conversation.pinnedBy.filter { it != uid }
+        } else {
+            (conversation.pinnedBy + uid).distinct()
+        }
+        val convRef = db.collection("conversations").document(conversation.id)
+        return try {
+            convRef.update(
+                mapOf(
+                    "pinnedBy" to updated,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(!currentlyPinned)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, convRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleConversationMuted(conversation: Conversation): Result<Boolean> {
+        val uid = requireUserId()
+        val currentlyMuted = conversation.isMutedBy(uid)
+        val updated = if (currentlyMuted) {
+            conversation.mutedBy.filter { it != uid }
+        } else {
+            (conversation.mutedBy + uid).distinct()
+        }
+        val convRef = db.collection("conversations").document(conversation.id)
+        return try {
+            convRef.update(
+                mapOf(
+                    "mutedBy" to updated,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(!currentlyMuted)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, convRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun forwardMessages(
+        targetConversations: List<Conversation>,
+        messages: List<ChatMessage>,
+        sender: UserProfile,
+    ): Result<Int> {
+        requireUserId()
+        var forwardedCount = 0
+        return try {
+            for (targetConv in targetConversations) {
+                for (msg in messages) {
+                    if (msg.deleted || msg.messageType == MessageType.SYSTEM) continue
+                    val res = sendMessage(
+                        conversation = targetConv,
+                        sender = sender,
+                        type = msg.messageType,
+                        text = msg.text,
+                        mediaUrl = msg.mediaUrl,
+                        mediaName = msg.mediaName,
+                        mediaSize = msg.mediaSize,
+                        mediaMimeType = msg.mediaMimeType,
+                        audioDurationMs = msg.audioDurationMs,
+                        replyTo = null,
+                        secret = false,
+                        forwarded = true,
+                    )
+                    if (res.isSuccess) forwardedCount++
+                }
+            }
+            Result.success(forwardedCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "conversations")
             Result.failure(e)
         }
     }

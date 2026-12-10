@@ -72,7 +72,7 @@ fun Modifier.bouncyPress(
     val scale by animateFloatAsState(
         targetValue = if (pressed) pressedScale else 1f,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
+            dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMedium
         ),
         label = "bouncy_press_scale"
@@ -83,12 +83,30 @@ fun Modifier.bouncyPress(
             scaleY = scale
         }
         .pointerInput(enabled) {
+            val touchSlopSq = viewConfiguration.touchSlop * viewConfiguration.touchSlop
             awaitPointerEventScope {
                 while (true) {
-                    awaitFirstDown(requireUnconsumed = false)
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val downPos = down.position
+                    var isCancelled = false
                     pressed = true
-                    waitForUpOrCancellation()
-                    pressed = false
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                        if (change == null || !change.pressed) {
+                            break
+                        }
+                        val delta = change.position - downPos
+                        if (delta.x * delta.x + delta.y * delta.y > touchSlopSq) {
+                            isCancelled = true
+                            break
+                        }
+                    }
+                    if (isCancelled) {
+                        pressed = false
+                    } else {
+                        pressed = false
+                    }
                 }
             }
         }

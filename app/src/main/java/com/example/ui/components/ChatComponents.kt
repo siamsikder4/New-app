@@ -57,18 +57,34 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.material.icons.rounded.Brightness6
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import android.app.Activity
+import android.content.Context
+import android.media.AudioManager
 import android.util.LruCache
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -76,12 +92,16 @@ import com.example.data.repository.StorageRepository
 import com.example.ui.theme.OnlineEmerald
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private object InlineDataUriCache {
     private val cache = object : LruCache<String, ByteArray>(16 * 1024 * 1024) {
@@ -166,6 +186,11 @@ fun UserAvatar(
     }
 
     val imageModel = rememberCoilImageModel(photoUrl, maxSizePx = 220)
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val secondaryColor = MaterialTheme.colorScheme.secondary
+    val fallbackBrush = remember(primaryColor, secondaryColor) {
+        Brush.linearGradient(colors = listOf(primaryColor, secondaryColor))
+    }
 
     Box(modifier = modifier.size(size)) {
         if (!photoUrl.isNullOrBlank()) {
@@ -183,14 +208,7 @@ fun UserAvatar(
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(CircleShape)
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(
-                                MaterialTheme.colorScheme.primary,
-                                MaterialTheme.colorScheme.secondary
-                            )
-                        )
-                    ),
+                    .background(fallbackBrush),
                 contentAlignment = Alignment.Center
             ) {
                 if (isGroup) {
@@ -214,14 +232,51 @@ fun UserAvatar(
         }
 
         if (isOnline && !isGroup) {
+            val dotSize = (size.value * 0.28f).dp.coerceIn(10.dp, 16.dp)
+            val pulseTransition = rememberInfiniteTransition(label = "online_presence_pulse")
+            val pulseScale by pulseTransition.animateFloat(
+                initialValue = 1f,
+                targetValue = 1.65f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(1400, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart
+                ),
+                label = "online_pulse_scale"
+            )
+            val pulseAlpha by pulseTransition.animateFloat(
+                initialValue = 0.55f,
+                targetValue = 0f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(1400, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart
+                ),
+                label = "online_pulse_alpha"
+            )
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .size((size.value * 0.28f).dp.coerceIn(10.dp, 16.dp))
-                    .clip(CircleShape)
-                    .background(OnlineEmerald)
-                    .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
-            )
+                    .size(dotSize),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = pulseScale
+                            scaleY = pulseScale
+                            alpha = pulseAlpha
+                        }
+                        .clip(CircleShape)
+                        .background(OnlineEmerald)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                        .background(OnlineEmerald)
+                        .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                )
+            }
         }
     }
 }
@@ -314,9 +369,11 @@ fun FullScreenImageDialog(
     onDismiss: () -> Unit,
     onDownload: () -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
     val imageModel = rememberCoilImageModel(imageUrl, maxSizePx = 1920)
-    val enterScale = remember { Animatable(0.84f) }
+    val enterScale = remember { Animatable(0.82f) }
     val enterAlpha = remember { Animatable(0f) }
+    val dragDismissY = remember { Animatable(0f) }
     var zoomScale by remember { mutableStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     var showChrome by remember { mutableStateOf(true) }
@@ -326,6 +383,14 @@ fun FullScreenImageDialog(
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "full_image_zoom"
     )
+
+    val triggerDismiss: () -> Unit = {
+        scope.launch {
+            enterScale.animateTo(0.84f, tween(150))
+            enterAlpha.animateTo(0f, tween(150))
+            onDismiss()
+        }
+    }
 
     LaunchedEffect(imageUrl) {
         enterScale.animateTo(
@@ -337,20 +402,51 @@ fun FullScreenImageDialog(
         )
     }
     LaunchedEffect(imageUrl) {
-        enterAlpha.animateTo(1f, animationSpec = tween(240))
+        enterAlpha.animateTo(1f, animationSpec = tween(220))
     }
 
+    val dragProgress = (abs(dragDismissY.value) / 620f).coerceIn(0f, 1f)
+    val backdropAlpha = (enterAlpha.value * (1f - dragProgress * 0.72f)).coerceIn(0f, 1f)
+    val dragShrinkScale = 1f - dragProgress * 0.22f
+
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = triggerDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
             modifier = Modifier.fillMaxSize(),
-            color = Color.Black.copy(alpha = enterAlpha.value)
+            color = Color.Black.copy(alpha = backdropAlpha)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .pointerInput(zoomScale) {
+                        if (zoomScale <= 1.05f) {
+                            detectVerticalDragGestures(
+                                onDragEnd = {
+                                    scope.launch {
+                                        if (abs(dragDismissY.value) > 210f) {
+                                            val target = if (dragDismissY.value >= 0f) 900f else -900f
+                                            dragDismissY.animateTo(target, tween(150))
+                                            onDismiss()
+                                        } else {
+                                            dragDismissY.animateTo(
+                                                0f,
+                                                spring(dampingRatio = Spring.DampingRatioMediumBouncy)
+                                            )
+                                        }
+                                    }
+                                },
+                                onDragCancel = {
+                                    scope.launch { dragDismissY.animateTo(0f, spring()) }
+                                }
+                            ) { _, dragAmount ->
+                                scope.launch {
+                                    dragDismissY.snapTo(dragDismissY.value + dragAmount)
+                                }
+                            }
+                        }
+                    }
                     .pointerInput(Unit) {
                         detectTransformGestures { _, pan, zoom, _ ->
                             val newScale = (zoomScale * zoom).coerceIn(1f, 4f)
@@ -386,18 +482,18 @@ fun FullScreenImageDialog(
                         .fillMaxSize()
                         .padding(12.dp)
                         .graphicsLayer {
-                            val totalScale = enterScale.value * animatedZoom
+                            val totalScale = enterScale.value * animatedZoom * dragShrinkScale
                             scaleX = totalScale
                             scaleY = totalScale
                             translationX = offset.x
-                            translationY = offset.y
+                            translationY = offset.y + dragDismissY.value
                             alpha = enterAlpha.value
                         },
                     contentScale = ContentScale.Fit
                 )
 
                 AnimatedVisibility(
-                    visible = showChrome,
+                    visible = showChrome && dragProgress < 0.25f,
                     enter = fadeIn(tween(180)),
                     exit = fadeOut(tween(180)),
                     modifier = Modifier.align(Alignment.TopCenter)
@@ -410,7 +506,7 @@ fun FullScreenImageDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(
-                            onClick = onDismiss,
+                            onClick = triggerDismiss,
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
@@ -452,6 +548,8 @@ fun FullScreenImageDialog(
     }
 }
 
+private enum class VideoHudType { BRIGHTNESS, VOLUME }
+
 @Composable
 fun VideoPlayerDialog(
     mediaUrl: String,
@@ -461,10 +559,40 @@ fun VideoPlayerDialog(
     onDownload: () -> Unit,
 ) {
     val context = LocalContext.current
+    val activity = context as? Activity
+    val audioManager = remember(context) {
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
+    val maxVolume = remember(audioManager) {
+        (audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 15).coerceAtLeast(1)
+    }
     var localFile by remember(mediaUrl) { mutableStateOf<File?>(null) }
     var loadError by remember(mediaUrl) { mutableStateOf<String?>(null) }
+    var containerWidthPx by remember { mutableFloatStateOf(1080f) }
+    var containerHeightPx by remember { mutableFloatStateOf(1920f) }
 
-    androidx.compose.runtime.LaunchedEffect(mediaUrl) {
+    val initialBrightness = remember(activity) {
+        val raw = activity?.window?.attributes?.screenBrightness ?: -1f
+        if (raw in 0.05f..1f) raw else 0.55f
+    }
+    var brightnessLevel by remember { mutableFloatStateOf(initialBrightness) }
+    var volumeFraction by remember {
+        mutableFloatStateOf(
+            ((audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 7).toFloat() / maxVolume)
+                .coerceIn(0f, 1f)
+        )
+    }
+    var activeHud by remember { mutableStateOf<VideoHudType?>(null) }
+    var hudTriggerCount by remember { mutableStateOf(0) }
+
+    LaunchedEffect(hudTriggerCount) {
+        if (activeHud != null) {
+            delay(950L)
+            activeHud = null
+        }
+    }
+
+    LaunchedEffect(mediaUrl) {
         loadError = null
         localFile = null
         if (mediaUrl.startsWith("http://") || mediaUrl.startsWith("https://")) {
@@ -483,7 +611,46 @@ fun VideoPlayerDialog(
             modifier = Modifier.fillMaxSize(),
             color = Color.Black
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onSizeChanged {
+                        if (it.width > 0) containerWidthPx = it.width.toFloat()
+                        if (it.height > 0) containerHeightPx = it.height.toFloat()
+                    }
+                    .pointerInput(maxVolume) {
+                        var isLeftSide = true
+                        detectVerticalDragGestures(
+                            onDragStart = { startOffset ->
+                                isLeftSide = startOffset.x < containerWidthPx * 0.5f
+                                activeHud = if (isLeftSide) VideoHudType.BRIGHTNESS else VideoHudType.VOLUME
+                            },
+                            onDragEnd = { hudTriggerCount++ },
+                            onDragCancel = { hudTriggerCount++ }
+                        ) { _, dragAmount ->
+                            val delta = (-dragAmount / (containerHeightPx * 0.55f)).coerceIn(-0.2f, 0.2f)
+                            if (isLeftSide) {
+                                val next = (brightnessLevel + delta).coerceIn(0.05f, 1f)
+                                brightnessLevel = next
+                                activity?.window?.let { win ->
+                                    val lp = win.attributes
+                                    lp.screenBrightness = next
+                                    win.attributes = lp
+                                }
+                                activeHud = VideoHudType.BRIGHTNESS
+                            } else {
+                                val next = (volumeFraction + delta).coerceIn(0f, 1f)
+                                volumeFraction = next
+                                val step = (next * maxVolume).roundToInt().coerceIn(0, maxVolume)
+                                runCatching {
+                                    audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, step, 0)
+                                }
+                                activeHud = VideoHudType.VOLUME
+                            }
+                            hudTriggerCount++
+                        }
+                    }
+            ) {
                 val isRemoteHttp = mediaUrl.startsWith("http://") || mediaUrl.startsWith("https://")
                 val readyPath = if (isRemoteHttp) mediaUrl else localFile?.absolutePath
 
@@ -529,6 +696,82 @@ fun VideoPlayerDialog(
                     }
                 }
 
+                // Software dim overlay for extra smoothness even when device ignores window brightness
+                if (brightnessLevel < 0.5f) {
+                    val dimAlpha = ((0.5f - brightnessLevel) / 0.45f * 0.45f).coerceIn(0f, 0.45f)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = dimAlpha))
+                    )
+                }
+
+                // Floating Brightness / Volume HUD
+                AnimatedVisibility(
+                    visible = activeHud != null,
+                    enter = fadeIn(tween(140)),
+                    exit = fadeOut(tween(220)),
+                    modifier = Modifier.align(Alignment.Center)
+                ) {
+                    val hudType = activeHud ?: VideoHudType.BRIGHTNESS
+                    val fraction = if (hudType == VideoHudType.BRIGHTNESS) brightnessLevel else volumeFraction
+                    val pct = (fraction * 100).roundToInt()
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color.Black.copy(alpha = 0.72f),
+                        modifier = Modifier.padding(horizontal = 24.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .width(176.dp)
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = when (hudType) {
+                                    VideoHudType.BRIGHTNESS -> Icons.Rounded.Brightness6
+                                    VideoHudType.VOLUME -> if (pct == 0) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp
+                                },
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(28.dp)
+                            )
+                            Text(
+                                text = if (hudType == VideoHudType.BRIGHTNESS) "Brightness $pct%" else "Volume $pct%",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                            LinearProgressIndicator(
+                                progress = { fraction },
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = Color.White.copy(alpha = 0.25f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(5.dp)
+                                    .clip(CircleShape)
+                            )
+                        }
+                    }
+                }
+
+                // Subtle gesture hint pill at bottom
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.Black.copy(alpha = 0.45f),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 14.dp)
+                ) {
+                    Text(
+                        text = "Swipe left: Brightness  •  Swipe right: Volume",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.78f),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                    )
+                }
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -540,6 +783,7 @@ fun VideoPlayerDialog(
                     IconButton(
                         onClick = onDismiss,
                         modifier = Modifier
+                            .size(48.dp)
                             .clip(CircleShape)
                             .background(Color.Black.copy(alpha = 0.55f))
                     ) {
@@ -562,6 +806,7 @@ fun VideoPlayerDialog(
                     IconButton(
                         onClick = onDownload,
                         modifier = Modifier
+                            .size(48.dp)
                             .clip(CircleShape)
                             .background(Color.Black.copy(alpha = 0.55f))
                     ) {

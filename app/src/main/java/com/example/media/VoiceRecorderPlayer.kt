@@ -41,7 +41,10 @@ data class VoicePlaybackState(
 class VoiceNoteRecorder(private val context: Context) {
     private var recorder: MediaRecorder? = null
     private var outputFile: File? = null
-    private var startedAtMs: Long = 0L
+    private var segmentStartedAtMs: Long = 0L
+    private var accumulatedDurationMs: Long = 0L
+    var isPaused: Boolean = false
+        private set
 
     fun startRecording(): Result<Unit> {
         return try {
@@ -65,7 +68,9 @@ class VoiceNoteRecorder(private val context: Context) {
             }
             recorder = mediaRecorder
             outputFile = file
-            startedAtMs = System.currentTimeMillis()
+            accumulatedDurationMs = 0L
+            isPaused = false
+            segmentStartedAtMs = System.currentTimeMillis()
             Result.success(Unit)
         } catch (e: Exception) {
             stopRecordingQuietly()
@@ -73,10 +78,46 @@ class VoiceNoteRecorder(private val context: Context) {
         }
     }
 
+    fun pauseRecording(): Result<Unit> {
+        val activeRecorder = recorder ?: return Result.failure(IllegalStateException("Recorder is not active."))
+        if (isPaused) return Result.success(Unit)
+        return try {
+            accumulatedDurationMs += (System.currentTimeMillis() - segmentStartedAtMs).coerceAtLeast(0L)
+            activeRecorder.pause()
+            isPaused = true
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun resumeRecording(): Result<Unit> {
+        val activeRecorder = recorder ?: return Result.failure(IllegalStateException("Recorder is not active."))
+        if (!isPaused) return Result.success(Unit)
+        return try {
+            activeRecorder.resume()
+            segmentStartedAtMs = System.currentTimeMillis()
+            isPaused = false
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun currentElapsedMs(): Long {
+        if (recorder == null) return 0L
+        return if (isPaused) {
+            accumulatedDurationMs
+        } else {
+            accumulatedDurationMs + (System.currentTimeMillis() - segmentStartedAtMs).coerceAtLeast(0L)
+        }
+    }
+
     /**
      * Reads normalized mic amplitude in [0.08f, 1.0f] using logarithmic compression for smooth waveform visuals.
      */
     fun readNormalizedAmplitude(): Float {
+        if (isPaused) return 0.08f
         val raw = runCatching { recorder?.maxAmplitude ?: 0 }.getOrDefault(0)
         if (raw <= 100) return 0.08f
         val norm = (ln(1.0 + raw.toDouble()) / ln(32768.0)).toFloat()
@@ -89,10 +130,12 @@ class VoiceNoteRecorder(private val context: Context) {
                 ?: return Result.failure(IllegalStateException("Recorder is not active."))
             val file = outputFile
                 ?: return Result.failure(IllegalStateException("Missing audio output file."))
+            val durationMs = currentElapsedMs().coerceAtLeast(500L)
             activeRecorder.stop()
             activeRecorder.release()
             recorder = null
-            val durationMs = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(500L)
+            isPaused = false
+            accumulatedDurationMs = 0L
             Result.success(RecordedAudioResult(uri = Uri.fromFile(file), durationMs = durationMs))
         } catch (e: Exception) {
             stopRecordingQuietly()
@@ -116,6 +159,8 @@ class VoiceNoteRecorder(private val context: Context) {
         } catch (_: Exception) {
         }
         recorder = null
+        isPaused = false
+        accumulatedDurationMs = 0L
     }
 }
 

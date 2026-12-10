@@ -204,7 +204,6 @@ fun StoriesStripRow(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .width(68.dp)
-                        .bouncyPress()
                         .clip(RoundedCornerShape(14.dp))
                         .clickable {
                             if (hasMine) onOpenAuthorStories(currentUser.uid)
@@ -304,7 +303,6 @@ fun StoriesStripRow(
                     modifier = Modifier
                         .animateItem()
                         .width(68.dp)
-                        .bouncyPress()
                         .clip(RoundedCornerShape(14.dp))
                         .clickable { onOpenAuthorStories(group.authorUid) }
                         .padding(vertical = 2.dp)

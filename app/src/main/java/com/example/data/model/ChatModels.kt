@@ -103,6 +103,11 @@ data class Conversation(
     @ServerTimestamp val lastMessageAt: Timestamp? = null,
     val unreadCounts: Map<String, Long> = emptyMap(),
     val typingAt: Map<String, Timestamp> = emptyMap(),
+    val pinnedMessageId: String? = null,
+    val pinnedMessagePreview: String? = null,
+    val pinnedMessageSender: String? = null,
+    val pinnedBy: List<String> = emptyList(),
+    val mutedBy: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
@@ -114,6 +119,10 @@ data class Conversation(
 
     fun unreadCountFor(uid: String): Int =
         (unreadCounts[uid] as? Number)?.toInt() ?: 0
+
+    fun isPinnedBy(uid: String): Boolean = pinnedBy.contains(uid)
+
+    fun isMutedBy(uid: String): Boolean = mutedBy.contains(uid)
 
     fun peerUid(currentUserId: String): String? =
         participantUids.firstOrNull { it != currentUserId }
@@ -146,6 +155,9 @@ data class ChatMessage(
     val replyToPreview: String? = null,
     val readBy: List<String> = emptyList(),
     val reactions: Map<String, String> = emptyMap(),
+    val secret: Boolean = false,
+    val revealedBy: List<String> = emptyList(),
+    val forwarded: Boolean = false,
     val edited: Boolean = false,
     val deleted: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -153,6 +165,9 @@ data class ChatMessage(
 ) {
     val messageType: MessageType
         get() = MessageType.fromRaw(type)
+
+    fun isRevealedFor(uid: String): Boolean =
+        !secret || senderId == uid || revealedBy.contains(uid)
 }
 
 @Keep
@@ -247,6 +262,10 @@ data class VoiceCallSession(
     val status: String = CallStatus.RINGING.name,
     val callerMuted: Boolean = false,
     val calleeMuted: Boolean = false,
+    val groupCall: Boolean = false,
+    val groupTitle: String? = null,
+    val mutedUids: List<String> = emptyList(),
+    val activeParticipantUids: List<String> = emptyList(),
     @ServerTimestamp val startedAt: Timestamp? = null,
     @ServerTimestamp val endedAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -259,16 +278,25 @@ data class VoiceCallSession(
         get() = CallStatus.fromRaw(status)
 
     fun isMutedFor(uid: String): Boolean =
-        if (uid == callerId) callerMuted else calleeMuted
+        mutedUids.contains(uid) || when (uid) {
+            callerId -> callerMuted
+            calleeId -> calleeMuted
+            else -> false
+        }
 
     fun peerUid(currentUid: String): String =
         if (currentUid == callerId) calleeId else callerId
 
     fun peerName(currentUid: String): String =
-        if (currentUid == callerId) calleeName else callerName
+        if (groupCall) {
+            groupTitle?.ifBlank { calleeName } ?: calleeName.ifBlank { "Group Call" }
+        } else {
+            if (currentUid == callerId) calleeName else callerName
+        }
 
     fun peerPhotoUrl(currentUid: String): String? =
-        if (currentUid == callerId) calleePhotoUrl else callerPhotoUrl
+        if (groupCall) calleePhotoUrl ?: callerPhotoUrl
+        else if (currentUid == callerId) calleePhotoUrl else callerPhotoUrl
 }
 
 @Keep
