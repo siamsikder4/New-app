@@ -13,9 +13,14 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Arrangement
@@ -41,13 +46,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -74,7 +77,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -483,7 +490,9 @@ private fun AuthenticatedShongiApp(
                         dest.hasRoute<ProfileTabRoute>()
                 } ?: true
 
+                val haptic = LocalHapticFeedback.current
                 val navigateTopTab: (Any) -> Unit = { targetRoute ->
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     navController.navigate(targetRoute) {
                         popUpTo(ChatsHomeRoute) { inclusive = false }
                         launchSingleTop = true
@@ -515,8 +524,9 @@ private fun AuthenticatedShongiApp(
                                         onClick = { navigateTopTab(FeedTabRoute) },
                                         colors = navColors,
                                         icon = {
-                                            Icon(
-                                                if (isFeed) Icons.Rounded.AutoAwesome else Icons.Outlined.AutoAwesome,
+                                            BouncyNavIcon(
+                                                selected = isFeed,
+                                                icon = if (isFeed) Icons.Rounded.AutoAwesome else Icons.Outlined.AutoAwesome,
                                                 contentDescription = "Feed"
                                             )
                                         },
@@ -534,8 +544,9 @@ private fun AuthenticatedShongiApp(
                                                     }
                                                 }
                                             ) {
-                                                Icon(
-                                                    if (isLikes) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                                                BouncyNavIcon(
+                                                    selected = isLikes,
+                                                    icon = if (isLikes) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
                                                     contentDescription = "Likes"
                                                 )
                                             }
@@ -547,8 +558,9 @@ private fun AuthenticatedShongiApp(
                                         onClick = { navigateTopTab(ChatsHomeRoute) },
                                         colors = navColors,
                                         icon = {
-                                            Icon(
-                                                if (isChats) Icons.Rounded.ChatBubble else Icons.Outlined.ChatBubbleOutline,
+                                            BouncyNavIcon(
+                                                selected = isChats,
+                                                icon = if (isChats) Icons.Rounded.ChatBubble else Icons.Outlined.ChatBubbleOutline,
                                                 contentDescription = "Chats"
                                             )
                                         },
@@ -559,8 +571,9 @@ private fun AuthenticatedShongiApp(
                                         onClick = { navigateTopTab(ProfileTabRoute) },
                                         colors = navColors,
                                         icon = {
-                                            Icon(
-                                                if (isProfile) Icons.Rounded.Person else Icons.Outlined.Person,
+                                            BouncyNavIcon(
+                                                selected = isProfile,
+                                                icon = if (isProfile) Icons.Rounded.Person else Icons.Outlined.Person,
                                                 contentDescription = "Profile"
                                             )
                                         },
@@ -578,54 +591,70 @@ private fun AuthenticatedShongiApp(
                                 .consumeWindowInsets(innerPadding)
                         ) {
                             if (isTopLevelTab && useNavRail) {
+                                val isFeed = currentDestination?.hasRoute<FeedTabRoute>() == true
+                                val isLikes = currentDestination?.hasRoute<LikesTabRoute>() == true
+                                val isChats = currentDestination?.hasRoute<ChatsHomeRoute>() == true
+                                val isProfile = currentDestination?.hasRoute<ProfileTabRoute>() == true
                                 NavigationRail(
                                     containerColor = MaterialTheme.colorScheme.surface
                                 ) {
                                     NavigationRailItem(
-                                        selected = currentDestination?.hasRoute<FeedTabRoute>() == true,
+                                        selected = isFeed,
                                         onClick = { navigateTopTab(FeedTabRoute) },
-                                        icon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = "Feed") },
+                                        icon = { BouncyNavIcon(isFeed, Icons.Rounded.AutoAwesome, "Feed") },
                                         label = { Text("Feed") }
                                     )
                                     NavigationRailItem(
-                                        selected = currentDestination?.hasRoute<LikesTabRoute>() == true,
+                                        selected = isLikes,
                                         onClick = { navigateTopTab(LikesTabRoute) },
-                                        icon = { Icon(Icons.Rounded.Favorite, contentDescription = "Likes") },
+                                        icon = { BouncyNavIcon(isLikes, Icons.Rounded.Favorite, "Likes") },
                                         label = { Text("Likes") }
                                     )
                                     NavigationRailItem(
-                                        selected = currentDestination?.hasRoute<ChatsHomeRoute>() == true,
+                                        selected = isChats,
                                         onClick = { navigateTopTab(ChatsHomeRoute) },
-                                        icon = { Icon(Icons.Rounded.ChatBubble, contentDescription = "Chats") },
+                                        icon = { BouncyNavIcon(isChats, Icons.Rounded.ChatBubble, "Chats") },
                                         label = { Text("Chats") }
                                     )
                                     NavigationRailItem(
-                                        selected = currentDestination?.hasRoute<ProfileTabRoute>() == true,
+                                        selected = isProfile,
                                         onClick = { navigateTopTab(ProfileTabRoute) },
-                                        icon = { Icon(Icons.Rounded.Person, contentDescription = "Profile") },
+                                        icon = { BouncyNavIcon(isProfile, Icons.Rounded.Person, "Profile") },
                                         label = { Text("Profile") }
                                     )
                                 }
                             }
 
                             val pushEnter = slideInHorizontally(
-                                initialOffsetX = { it / 5 },
+                                initialOffsetX = { it / 4 },
                                 animationSpec = tween(280, easing = FastOutSlowInEasing)
                             ) + fadeIn(tween(240))
-                            val pushExit = fadeOut(tween(180))
-                            val popEnter = fadeIn(tween(220))
+                            val pushExit = fadeOut(tween(180)) + scaleOut(
+                                targetScale = 0.97f,
+                                animationSpec = tween(180)
+                            )
+                            val popEnter = fadeIn(tween(220)) + scaleIn(
+                                initialScale = 0.97f,
+                                animationSpec = tween(220)
+                            )
                             val popExit = slideOutHorizontally(
-                                targetOffsetX = { it / 5 },
+                                targetOffsetX = { it / 4 },
                                 animationSpec = tween(240, easing = FastOutSlowInEasing)
                             ) + fadeOut(tween(180))
 
                             NavHost(
                                 navController = navController,
                                 startDestination = ChatsHomeRoute,
-                                enterTransition = { fadeIn(tween(210, easing = FastOutSlowInEasing)) },
-                                exitTransition = { fadeOut(tween(160)) },
-                                popEnterTransition = { fadeIn(tween(210, easing = FastOutSlowInEasing)) },
-                                popExitTransition = { fadeOut(tween(160)) },
+                                enterTransition = {
+                                    fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                                        scaleIn(initialScale = 0.97f, animationSpec = tween(220, easing = FastOutSlowInEasing))
+                                },
+                                exitTransition = { fadeOut(tween(150)) },
+                                popEnterTransition = {
+                                    fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                                        scaleIn(initialScale = 0.97f, animationSpec = tween(220, easing = FastOutSlowInEasing))
+                                },
+                                popExitTransition = { fadeOut(tween(150)) },
                                 modifier = Modifier.weight(1f)
                             ) {
                                 composable<PeopleDiscoverRoute> {
@@ -924,3 +953,28 @@ private fun AuthenticatedShongiApp(
         }
     }
 }
+
+@Composable
+private fun BouncyNavIcon(
+    selected: Boolean,
+    icon: ImageVector,
+    contentDescription: String,
+) {
+    val scale by animateFloatAsState(
+        targetValue = if (selected) 1.12f else 1.0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "nav_icon_scale"
+    )
+    Icon(
+        imageVector = icon,
+        contentDescription = contentDescription,
+        modifier = Modifier.graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+    )
+}
+

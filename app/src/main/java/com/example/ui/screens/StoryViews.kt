@@ -7,13 +7,20 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -75,14 +82,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -94,6 +104,7 @@ import com.example.data.repository.StorageRepository
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VaporizeContainer
 import com.example.ui.components.VerifiedBadge
+import com.example.ui.components.bouncyPress
 import com.example.ui.components.rememberCoilImageModel
 import kotlinx.coroutines.delay
 import java.io.File
@@ -152,6 +163,23 @@ fun StoriesStripRow(
             )
     }
 
+    val hasAnyUnseen = remember(myStories, peerGroups) {
+        myStories.isNotEmpty() || peerGroups.any { it.hasUnseen }
+    }
+    val ringRotation by if (hasAnyUnseen) {
+        rememberInfiniteTransition(label = "story_ring_rotation").animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 5200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "story_ring_angle"
+        )
+    } else {
+        remember { mutableFloatStateOf(0f) }
+    }
+
     Column(modifier = Modifier.fillMaxWidth()) {
         LazyRow(
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
@@ -176,6 +204,7 @@ fun StoriesStripRow(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .width(68.dp)
+                        .bouncyPress()
                         .clip(RoundedCornerShape(14.dp))
                         .clickable {
                             if (hasMine) onOpenAuthorStories(currentUser.uid)
@@ -185,14 +214,16 @@ fun StoriesStripRow(
                         .testTag("your_story_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Box(
-                            modifier = Modifier
-                                .size(62.dp)
-                                .clip(CircleShape)
-                                .border(width = if (hasMine) 2.5.dp else 1.2.dp, brush = ringBrush, shape = CircleShape)
-                                .padding(4.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
+                        Box(modifier = Modifier.size(62.dp), contentAlignment = Alignment.Center) {
+                            Box(
+                                modifier = Modifier
+                                    .size(62.dp)
+                                    .graphicsLayer {
+                                        if (hasMine) rotationZ = ringRotation
+                                    }
+                                    .clip(CircleShape)
+                                    .border(width = if (hasMine) 2.5.dp else 1.2.dp, brush = ringBrush, shape = CircleShape)
+                            )
                             UserAvatar(
                                 photoUrl = currentUser.photoUrl,
                                 displayName = currentUser.displayName,
@@ -271,21 +302,25 @@ fun StoriesStripRow(
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
+                        .animateItem()
                         .width(68.dp)
+                        .bouncyPress()
                         .clip(RoundedCornerShape(14.dp))
                         .clickable { onOpenAuthorStories(group.authorUid) }
                         .padding(vertical = 2.dp)
                         .testTag("story_avatar_${group.authorUid}")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Box(
-                            modifier = Modifier
-                                .size(62.dp)
-                                .clip(CircleShape)
-                                .border(width = if (group.hasUnseen) 2.5.dp else 1.5.dp, brush = ringBrush, shape = CircleShape)
-                                .padding(4.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
+                        Box(modifier = Modifier.size(62.dp), contentAlignment = Alignment.Center) {
+                            Box(
+                                modifier = Modifier
+                                    .size(62.dp)
+                                    .graphicsLayer {
+                                        if (group.hasUnseen) rotationZ = ringRotation
+                                    }
+                                    .clip(CircleShape)
+                                    .border(width = if (group.hasUnseen) 2.5.dp else 1.5.dp, brush = ringBrush, shape = CircleShape)
+                            )
                             UserAvatar(
                                 photoUrl = group.authorPhotoUrl,
                                 displayName = group.authorName,
@@ -600,6 +635,7 @@ fun FullScreenStoryViewerDialog(
         }
     }
 
+    val haptic = LocalHapticFeedback.current
     var authorIndex by remember { mutableIntStateOf(0) }
     var slideIndex by remember { mutableIntStateOf(0) }
     var isHoldPaused by remember { mutableStateOf(false) }
@@ -607,6 +643,14 @@ fun FullScreenStoryViewerDialog(
     var isVaporizingDelete by remember { mutableStateOf(false) }
     var replyText by remember { mutableStateOf("") }
     var progressFraction by remember { mutableFloatStateOf(0f) }
+    var burstEmoji by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(burstEmoji) {
+        if (burstEmoji != null) {
+            delay(650L)
+            burstEmoji = null
+        }
+    }
 
     val currentAuthorUid = orderedAuthors.getOrNull(authorIndex)
     val authorStories = currentAuthorUid?.let { groupedByAuthor[it] }.orEmpty()
@@ -904,11 +948,16 @@ fun FullScreenStoryViewerDialog(
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     authorStories.forEachIndexed { idx, _ ->
-                        val segmentProgress = when {
+                        val targetProgress = when {
                             idx < safeSlideIndex -> 1f
                             idx == safeSlideIndex -> progressFraction
                             else -> 0f
                         }
+                        val animatedSegment by animateFloatAsState(
+                            targetValue = targetProgress,
+                            animationSpec = if (idx == safeSlideIndex && progressFraction > 0f) tween(55, easing = LinearEasing) else tween(1),
+                            label = "story_segment_progress_$idx"
+                        )
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -918,7 +967,7 @@ fun FullScreenStoryViewerDialog(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth(segmentProgress)
+                                    .fillMaxWidth(animatedSegment)
                                     .fillMaxHeight()
                                     .background(Color.White)
                             )
@@ -1064,8 +1113,13 @@ fun FullScreenStoryViewerDialog(
                                     shape = CircleShape,
                                     color = Color.White.copy(alpha = 0.18f),
                                     modifier = Modifier
+                                        .bouncyPress()
                                         .clip(CircleShape)
-                                        .clickable { onReplyToStory(currentStory, emoji) }
+                                        .clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            burstEmoji = emoji
+                                            onReplyToStory(currentStory, emoji)
+                                        }
                                 ) {
                                     Text(
                                         text = emoji,
@@ -1121,6 +1175,18 @@ fun FullScreenStoryViewerDialog(
                         }
                     }
                 }
+            }
+
+            AnimatedVisibility(
+                visible = burstEmoji != null,
+                enter = scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy)) + fadeIn(tween(120)),
+                exit = scaleOut(tween(220)) + fadeOut(tween(220)),
+                modifier = Modifier.align(Alignment.Center)
+            ) {
+                Text(
+                    text = burstEmoji.orEmpty(),
+                    fontSize = 84.sp
+                )
             }
         }
     }

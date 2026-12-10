@@ -105,9 +105,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -133,6 +136,7 @@ import com.example.ui.components.LoadingScreenState
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VaporizeContainer
 import com.example.ui.components.VerifiedBadge
+import com.example.ui.components.bouncyPress
 import com.example.ui.theme.AwayAmber
 import com.example.ui.theme.OliveAccentDeep
 import com.example.ui.theme.OliveHeaderGreen
@@ -197,7 +201,9 @@ fun FeedScreen(
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 shape = CircleShape,
-                modifier = Modifier.testTag("create_post_fab")
+                modifier = Modifier
+                    .bouncyPress()
+                    .testTag("create_post_fab")
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = "Create post")
             }
@@ -244,6 +250,7 @@ fun FeedScreen(
                             shape = RoundedCornerShape(18.dp),
                             color = WarmSandCard,
                             modifier = Modifier
+                                .bouncyPress()
                                 .clip(RoundedCornerShape(18.dp))
                                 .clickable { showCreateStoryDialog = true }
                                 .testTag("feed_add_story_button")
@@ -272,6 +279,7 @@ fun FeedScreen(
                             shape = RoundedCornerShape(18.dp),
                             color = MaterialTheme.colorScheme.primaryContainer,
                             modifier = Modifier
+                                .bouncyPress()
                                 .clip(RoundedCornerShape(18.dp))
                                 .clickable { showCreatePostDialog = true }
                                 .testTag("new_post_header_button")
@@ -444,7 +452,9 @@ fun FeedScreen(
                                 },
                                 onPhotoClick = { url -> zoomedImageUrl = url },
                                 onDeletePost = { viewModel.deleteFeedPost(post.id) },
-                                modifier = Modifier.padding(horizontal = 12.dp)
+                                modifier = Modifier
+                                    .animateItem()
+                                    .padding(horizontal = 12.dp)
                             )
                         }
                     }
@@ -550,6 +560,7 @@ fun FeedPostCard(
     onDeletePost: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val haptic = LocalHapticFeedback.current
     var isVaporizing by remember(post.id) { mutableStateOf(false) }
     var showDoubleTapHeart by remember(post.id) { mutableStateOf(false) }
     var expandCaption by remember(post.id) { mutableStateOf(false) }
@@ -690,6 +701,7 @@ fun FeedPostCard(
                                         detectTapGestures(
                                             onTap = { onPhotoClick(url) },
                                             onDoubleTap = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                 showDoubleTapHeart = true
                                                 if (!isLiked) onToggleLike()
                                             }
@@ -743,15 +755,23 @@ fun FeedPostCard(
                         androidx.compose.animation.AnimatedVisibility(
                             visible = showDoubleTapHeart,
                             enter = scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy)) + fadeIn(tween(120)),
-                            exit = scaleOut(tween(180)) + fadeOut(tween(180)),
+                            exit = scaleOut(tween(200)) + fadeOut(tween(200)),
                             modifier = Modifier.align(Alignment.Center)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Favorite,
-                                contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.94f),
-                                modifier = Modifier.size(88.dp)
-                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(116.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.24f))
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Favorite,
+                                    contentDescription = null,
+                                    tint = Color(0xFFFF4D6D),
+                                    modifier = Modifier.size(76.dp)
+                                )
+                            }
                         }
                     }
                 } else if (post.text.isNotBlank()) {
@@ -765,6 +785,7 @@ fun FeedPostCard(
                             .pointerInput(post.id) {
                                 detectTapGestures(
                                     onDoubleTap = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         showDoubleTapHeart = true
                                         if (!isLiked) onToggleLike()
                                     }
@@ -777,6 +798,19 @@ fun FeedPostCard(
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurface
                         )
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = showDoubleTapHeart,
+                            enter = scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy)) + fadeIn(tween(120)),
+                            exit = scaleOut(tween(200)) + fadeOut(tween(200)),
+                            modifier = Modifier.align(Alignment.Center)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Favorite,
+                                contentDescription = null,
+                                tint = Color(0xFFFF4D6D),
+                                modifier = Modifier.size(60.dp)
+                            )
+                        }
                     }
                 }
 
@@ -788,9 +822,13 @@ fun FeedPostCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
-                        onClick = onToggleLike,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleLike()
+                        },
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
+                            .bouncyPress()
                             .testTag("like_post_${post.id}")
                     ) {
                         Icon(
@@ -807,6 +845,7 @@ fun FeedPostCard(
                         onClick = onOpenComments,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
+                            .bouncyPress()
                             .testTag("comments_post_${post.id}")
                     ) {
                         Icon(
@@ -1871,7 +1910,9 @@ fun LikesScreen(
                             color = MaterialTheme.colorScheme.surface,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                             modifier = Modifier
+                                .animateItem()
                                 .fillMaxWidth()
+                                .bouncyPress()
                                 .clip(RoundedCornerShape(20.dp))
                                 .clickable { onOpenUserProfile(peerUid) }
                         ) {

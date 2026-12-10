@@ -3,6 +3,7 @@ package com.example.media
 import android.content.Context
 import android.media.MediaPlayer
 import android.media.MediaRecorder
+import android.media.PlaybackParams
 import android.net.Uri
 import android.os.Build
 import com.example.data.repository.StorageRepository
@@ -10,14 +11,32 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.ln
 
 data class RecordedAudioResult(
     val uri: Uri,
     val durationMs: Long,
 )
+
+data class VoicePlaybackState(
+    val activeMessageId: String? = null,
+    val isPlaying: Boolean = false,
+    val isLoading: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val speed: Float = 1.0f,
+) {
+    val progress: Float
+        get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+}
 
 class VoiceNoteRecorder(private val context: Context) {
     private var recorder: MediaRecorder? = null
@@ -52,6 +71,16 @@ class VoiceNoteRecorder(private val context: Context) {
             stopRecordingQuietly()
             Result.failure(e)
         }
+    }
+
+    /**
+     * Reads normalized mic amplitude in [0.08f, 1.0f] using logarithmic compression for smooth waveform visuals.
+     */
+    fun readNormalizedAmplitude(): Float {
+        val raw = runCatching { recorder?.maxAmplitude ?: 0 }.getOrDefault(0)
+        if (raw <= 100) return 0.08f
+        val norm = (ln(1.0 + raw.toDouble()) / ln(32768.0)).toFloat()
+        return norm.coerceIn(0.10f, 1.0f)
     }
 
     fun stopAndFinalize(): Result<RecordedAudioResult> {
@@ -97,20 +126,50 @@ class VoiceNotePlayer(
     private var mediaPlayer: MediaPlayer? = null
     private var activeMessageId: String? = null
     private var loadJob: Job? = null
+    private var progressJob: Job? = null
+    private var currentSpeed: Float = 1.0f
+
+    private val _playbackState = MutableStateFlow(VoicePlaybackState())
+    val playbackState: StateFlow<VoicePlaybackState> = _playbackState.asStateFlow()
 
     fun playOrToggle(
         context: Context,
         messageId: String,
         url: String,
-        onStateChanged: (playingMessageId: String?) -> Unit,
-        onError: (String) -> Unit,
+        fallbackDurationMs: Long = 0L,
+        onStateChanged: (playingMessageId: String?) -> Unit = {},
+        onError: (String) -> Unit = {},
     ) {
-        if (activeMessageId == messageId && mediaPlayer?.isPlaying == true) {
-            stop()
-            onStateChanged(null)
+        val existingPlayer = mediaPlayer
+        if (activeMessageId == messageId && existingPlayer != null) {
+            if (existingPlayer.isPlaying) {
+                runCatching { existingPlayer.pause() }
+                progressJob?.cancel()
+                _playbackState.value = _playbackState.value.copy(
+                    isPlaying = false,
+                    positionMs = runCatching { existingPlayer.currentPosition.toLong() }.getOrDefault(0L)
+                )
+                onStateChanged(null)
+            } else {
+                applySpeedToPlayer(existingPlayer, currentSpeed)
+                runCatching { existingPlayer.start() }
+                startProgressTicker()
+                _playbackState.value = _playbackState.value.copy(isPlaying = true)
+                onStateChanged(messageId)
+            }
             return
         }
+
         stop()
+        activeMessageId = messageId
+        _playbackState.value = VoicePlaybackState(
+            activeMessageId = messageId,
+            isPlaying = false,
+            isLoading = true,
+            positionMs = 0L,
+            durationMs = fallbackDurationMs,
+            speed = currentSpeed
+        )
 
         loadJob = playerScope.launch {
             try {
@@ -128,9 +187,20 @@ class VoiceNotePlayer(
                 withContext(Dispatchers.Main.immediate) {
                     val player = MediaPlayer().apply {
                         setDataSource(dataSource)
-                        setOnPreparedListener {
-                            it.start()
+                        setOnPreparedListener { mp ->
+                            applySpeedToPlayer(mp, currentSpeed)
+                            val dur = mp.duration.toLong().takeIf { it > 0L } ?: fallbackDurationMs
+                            mp.start()
                             activeMessageId = messageId
+                            _playbackState.value = VoicePlaybackState(
+                                activeMessageId = messageId,
+                                isPlaying = true,
+                                isLoading = false,
+                                positionMs = 0L,
+                                durationMs = dur,
+                                speed = currentSpeed
+                            )
+                            startProgressTicker()
                             onStateChanged(messageId)
                         }
                         setOnCompletionListener {
@@ -155,9 +225,67 @@ class VoiceNotePlayer(
         }
     }
 
+    fun seekToFraction(messageId: String, fraction: Float) {
+        val player = mediaPlayer ?: return
+        if (activeMessageId != messageId) return
+        val dur = runCatching { player.duration }.getOrDefault(0)
+        if (dur <= 0) return
+        val targetMs = (dur * fraction.coerceIn(0f, 1f)).toInt()
+        runCatching {
+            player.seekTo(targetMs)
+            _playbackState.value = _playbackState.value.copy(
+                positionMs = targetMs.toLong(),
+                durationMs = dur.toLong()
+            )
+        }
+    }
+
+    fun cycleSpeed(): Float {
+        currentSpeed = when {
+            currentSpeed < 1.25f -> 1.5f
+            currentSpeed < 1.75f -> 2.0f
+            else -> 1.0f
+        }
+        mediaPlayer?.let { player ->
+            if (_playbackState.value.isPlaying) {
+                applySpeedToPlayer(player, currentSpeed)
+            }
+        }
+        _playbackState.value = _playbackState.value.copy(speed = currentSpeed)
+        return currentSpeed
+    }
+
+    private fun applySpeedToPlayer(player: MediaPlayer, speed: Float) {
+        runCatching {
+            val params = PlaybackParams().setSpeed(speed)
+            player.playbackParams = params
+        }
+    }
+
+    private fun startProgressTicker() {
+        progressJob?.cancel()
+        progressJob = playerScope.launch {
+            while (isActive) {
+                val player = mediaPlayer
+                if (player != null && runCatching { player.isPlaying }.getOrDefault(false)) {
+                    val pos = runCatching { player.currentPosition.toLong() }.getOrDefault(0L)
+                    val dur = runCatching { player.duration.toLong() }.getOrDefault(_playbackState.value.durationMs)
+                    _playbackState.value = _playbackState.value.copy(
+                        positionMs = pos,
+                        durationMs = dur.coerceAtLeast(_playbackState.value.durationMs),
+                        isPlaying = true
+                    )
+                }
+                delay(48L)
+            }
+        }
+    }
+
     fun stop() {
         loadJob?.cancel()
         loadJob = null
+        progressJob?.cancel()
+        progressJob = null
         try {
             mediaPlayer?.stop()
         } catch (_: Exception) {
@@ -168,5 +296,6 @@ class VoiceNotePlayer(
         }
         mediaPlayer = null
         activeMessageId = null
+        _playbackState.value = VoicePlaybackState(speed = currentSpeed)
     }
 }

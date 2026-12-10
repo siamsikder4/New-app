@@ -104,6 +104,7 @@ import com.example.ui.components.AnimatedChatImage
 import com.example.ui.components.FullScreenImageDialog
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedBadge
+import com.example.ui.components.bouncyPress
 import com.example.ui.theme.OliveAccentDeep
 import com.example.ui.theme.OliveHeaderGreen
 import com.example.ui.theme.WarmButterGold
@@ -306,6 +307,7 @@ fun ProfileDashboardScreen(
                                 color = WarmSandCard,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier
+                                    .bouncyPress()
                                     .clip(CircleShape)
                                     .clickable { onOpenEditProfile(0) }
                                     .testTag("profile_edit_pill_button")
@@ -335,6 +337,7 @@ fun ProfileDashboardScreen(
                                 color = MaterialTheme.colorScheme.surface,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier
+                                    .bouncyPress()
                                     .clip(CircleShape)
                                     .clickable { onOpenEditProfile(1) }
                             ) {
@@ -358,6 +361,7 @@ fun ProfileDashboardScreen(
                             color = WarmSandCard,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .bouncyPress()
                                 .clip(RoundedCornerShape(18.dp))
                                 .clickable { onOpenEditProfile(0) }
                         ) {
@@ -534,6 +538,7 @@ fun ProfileDashboardScreen(
                                     contentDescription = "Gallery photo",
                                     modifier = Modifier
                                         .size(104.dp)
+                                        .bouncyPress()
                                         .clip(RoundedCornerShape(18.dp))
                                         .clickable { zoomedImageUrl = photoUrl }
                                 )
@@ -545,6 +550,7 @@ fun ProfileDashboardScreen(
                                         color = OliveHeaderGreen,
                                         modifier = Modifier
                                             .size(104.dp)
+                                            .bouncyPress()
                                             .clip(RoundedCornerShape(18.dp))
                                             .clickable { onOpenEditProfile(1) }
                                     ) {
@@ -636,7 +642,8 @@ fun ProfileDashboardScreen(
                             onToggleLike = { viewModel.togglePostLike(post) },
                             onOpenComments = { commentsPost = post },
                             onPhotoClick = { url -> zoomedImageUrl = url },
-                            onDeletePost = { viewModel.deleteFeedPost(post.id) }
+                            onDeletePost = { viewModel.deleteFeedPost(post.id) },
+                            modifier = Modifier.animateItem()
                         )
                     }
                 }

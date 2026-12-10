@@ -84,10 +84,12 @@ import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.data.model.UserStory
 import com.example.ui.components.ChatDateFormatter
+import com.example.ui.components.ChatListSkeletonLoader
 import com.example.ui.components.ErrorScreenState
-import com.example.ui.components.LoadingScreenState
+import com.example.ui.components.TypingDotsWave
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedBadge
+import com.example.ui.components.bouncyPress
 import com.example.ui.components.rememberCoilImageModel
 import com.example.ui.theme.OliveHeaderGreen
 import com.example.ui.theme.WarmButterGold
@@ -147,7 +149,9 @@ fun ChatsListScreen(
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 shape = CircleShape,
-                modifier = Modifier.testTag("new_chat_fab")
+                modifier = Modifier
+                    .bouncyPress()
+                    .testTag("new_chat_fab")
             ) {
                 Icon(Icons.Rounded.Edit, contentDescription = "New message")
             }
@@ -368,7 +372,7 @@ fun ChatsListScreen(
 
                         // Conversations List
                         when (val state = conversationsState) {
-                            is UiState.Loading -> LoadingScreenState("Syncing conversations...")
+                            is UiState.Loading -> ChatListSkeletonLoader()
                             is UiState.Error -> ErrorScreenState(state.message)
                             is UiState.Success -> {
                                 if (state.data.isEmpty()) {
@@ -392,7 +396,10 @@ fun ChatsListScreen(
                                                 conversation = conversation,
                                                 currentUserId = currentUser.uid,
                                                 peer = peer,
-                                                onClick = { onOpenConversation(conversation.id) }
+                                                onClick = { onOpenConversation(conversation.id) },
+                                                modifier = Modifier
+                                                    .animateItem()
+                                                    .bouncyPress()
                                             )
                                         }
                                     }
@@ -510,6 +517,7 @@ private fun OliveStoriesAndMatchesStrip(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .width(68.dp)
+                        .bouncyPress()
                         .clickable {
                             if (hasMine) onOpenAuthorStories(currentUser.uid) else onAddStoryClick()
                         }
@@ -609,6 +617,7 @@ private fun OliveStoriesAndMatchesStrip(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .width(68.dp)
+                        .bouncyPress()
                         .clickable { onOpenAuthorStories(author.uid) }
                         .testTag("story_avatar_${author.uid}")
                 ) {
@@ -692,6 +701,7 @@ private fun OliveStoriesAndMatchesStrip(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .width(68.dp)
+                        .bouncyPress()
                         .clickable { onOpenMatchChat(matchPeer) }
                 ) {
                     Box(
@@ -838,14 +848,23 @@ private fun ConversationRowCard(
                         modifier = Modifier.weight(1f)
                     ) {
                         if (isTyping) {
-                            Text(
-                                text = "typing...",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                TypingDotsWave(
+                                    color = MaterialTheme.colorScheme.primary,
+                                    dotSize = 4.dp
+                                )
+                                Text(
+                                    text = "typing...",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         } else {
                             val mediaIcon = when (conversation.lastMsgType) {
                                 MessageType.IMAGE -> Icons.Rounded.Image
