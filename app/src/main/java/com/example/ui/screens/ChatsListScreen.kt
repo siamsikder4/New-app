@@ -87,6 +87,7 @@ import com.example.ui.components.ChatDateFormatter
 import com.example.ui.components.ErrorScreenState
 import com.example.ui.components.LoadingScreenState
 import com.example.ui.components.UserAvatar
+import com.example.ui.components.VerifiedBadge
 import com.example.ui.components.rememberCoilImageModel
 import com.example.ui.theme.OliveHeaderGreen
 import com.example.ui.theme.WarmButterGold
@@ -187,11 +188,19 @@ fun ChatsListScreen(
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
-                            Text(
-                                text = "Chats",
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = Color.White
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Chats",
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    color = Color.White
+                                )
+                                if (currentUser.verified) {
+                                    VerifiedBadge(size = 18.dp)
+                                }
+                            }
                             Text(
                                 text = "@${currentUser.username}",
                                 style = MaterialTheme.typography.labelSmall,
@@ -402,6 +411,11 @@ fun ChatsListScreen(
             onDismiss = { showCreateStoryDialog = false },
             onPublishImageStory = { uri, caption ->
                 viewModel.publishImageStory(context, uri, caption) {
+                    showCreateStoryDialog = false
+                }
+            },
+            onPublishVideoStory = { uri, caption ->
+                viewModel.publishVideoStory(context, uri, caption) {
                     showCreateStoryDialog = false
                 }
             },
@@ -785,15 +799,24 @@ private fun ConversationRowCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = if (unread > 0) FontWeight.Bold else FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                         modifier = Modifier.weight(1f)
-                    )
+                    ) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = if (unread > 0) FontWeight.Bold else FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (!isGroup && peer?.verified == true) {
+                            VerifiedBadge(size = 16.dp)
+                        }
+                    }
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = timeLabel,

@@ -85,11 +85,18 @@ class SiamChatMessagingService : FirebaseMessagingService() {
         fun createNotificationChannels(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                val chimeUri = android.net.Uri.parse("android.resource://${context.packageName}/${R.raw.shongi_chime}")
+                val msgSoundAttrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+
                 val directChannel = NotificationChannel(
                     context.getString(R.string.notification_channel_direct_id),
                     context.getString(R.string.notification_channel_direct_name),
                     NotificationManager.IMPORTANCE_HIGH
                 ).apply {
+                    setSound(chimeUri, msgSoundAttrs)
                     enableVibration(true)
                 }
                 val groupChannel = NotificationChannel(
@@ -97,6 +104,7 @@ class SiamChatMessagingService : FirebaseMessagingService() {
                     context.getString(R.string.notification_channel_group_name),
                     NotificationManager.IMPORTANCE_HIGH
                 ).apply {
+                    setSound(chimeUri, msgSoundAttrs)
                     enableVibration(true)
                 }
                 val ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
@@ -116,10 +124,10 @@ class SiamChatMessagingService : FirebaseMessagingService() {
                 manager.createNotificationChannel(directChannel)
                 manager.createNotificationChannel(groupChannel)
                 manager.createNotificationChannel(callsChannel)
-                // Remove old persistent sync channel so "Listening for real-time messages" never appears
-                runCatching {
-                    manager.deleteNotificationChannel(context.getString(R.string.notification_channel_sync_id))
-                }
+                // Remove legacy channels so old silent/default sound channels are replaced cleanly
+                runCatching { manager.deleteNotificationChannel(context.getString(R.string.notification_channel_sync_id)) }
+                runCatching { manager.deleteNotificationChannel("siamchat_direct_messages") }
+                runCatching { manager.deleteNotificationChannel("siamchat_group_messages") }
             }
         }
     }

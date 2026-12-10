@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import android.net.Uri
+import android.widget.MediaController
+import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -45,6 +47,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -74,21 +77,26 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.data.model.StoryMediaType
 import com.example.data.model.UserProfile
 import com.example.data.model.UserStory
+import com.example.data.repository.StorageRepository
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VaporizeContainer
+import com.example.ui.components.VerifiedBadge
 import com.example.ui.components.rememberCoilImageModel
 import kotlinx.coroutines.delay
+import java.io.File
 
 val STORY_GRADIENTS: List<List<Color>> = listOf(
     listOf(Color(0xFF155EEF), Color(0xFF06AED4)),
@@ -330,10 +338,12 @@ fun CreateStoryDialog(
     isSubmitting: Boolean,
     onDismiss: () -> Unit,
     onPublishImageStory: (Uri, String) -> Unit,
+    onPublishVideoStory: (Uri, String) -> Unit = { _, _ -> },
     onPublishTextStory: (String, Int) -> Unit,
 ) {
     var mode by remember { mutableStateOf(StoryMediaType.IMAGE) }
     var selectedImageUri by remember { mutableStateOf<Uri?>(null) }
+    var selectedVideoUri by remember { mutableStateOf<Uri?>(null) }
     var captionText by remember { mutableStateOf("") }
     var statusText by remember { mutableStateOf("") }
     var selectedGradientIndex by remember { mutableIntStateOf(0) }
@@ -342,6 +352,12 @@ fun CreateStoryDialog(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) selectedImageUri = uri
+    }
+
+    val videoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) selectedVideoUri = uri
     }
 
     AlertDialog(
@@ -360,6 +376,12 @@ fun CreateStoryDialog(
                         label = { Text("Photo") }
                     )
                     FilterChip(
+                        selected = mode == StoryMediaType.VIDEO,
+                        onClick = { mode = StoryMediaType.VIDEO },
+                        leadingIcon = { Icon(Icons.Rounded.Videocam, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Video") }
+                    )
+                    FilterChip(
                         selected = mode == StoryMediaType.TEXT,
                         onClick = { mode = StoryMediaType.TEXT },
                         leadingIcon = { Icon(Icons.Rounded.TextFields, contentDescription = null, modifier = Modifier.size(16.dp)) },
@@ -367,117 +389,175 @@ fun CreateStoryDialog(
                     )
                 }
 
-                if (mode == StoryMediaType.IMAGE) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(210.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .clickable(enabled = !isSubmitting) {
-                                photoPicker.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                when (mode) {
+                    StoryMediaType.IMAGE -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(210.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .clickable(enabled = !isSubmitting) {
+                                    photoPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (selectedImageUri != null) {
+                                AsyncImage(
+                                    model = selectedImageUri,
+                                    contentDescription = "Selected story photo",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
                                 )
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (selectedImageUri != null) {
-                            AsyncImage(
-                                model = selectedImageUri,
-                                contentDescription = "Selected story photo",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            } else {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Image,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(40.dp)
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = "Tap to select a photo",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = captionText,
+                            onValueChange = { if (it.length <= 200) captionText = it },
+                            label = { Text("Caption (optional)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    StoryMediaType.VIDEO -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(190.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(
+                                    if (selectedVideoUri != null) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    }
+                                )
+                                .clickable(enabled = !isSubmitting) {
+                                    videoPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                    )
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(16.dp)
+                            ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Image,
+                                    imageVector = Icons.Rounded.Videocam,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(40.dp)
+                                    modifier = Modifier.size(44.dp)
                                 )
-                                Spacer(modifier = Modifier.height(6.dp))
+                                Spacer(modifier = Modifier.height(8.dp))
                                 Text(
-                                    text = "Tap to select a photo",
+                                    text = if (selectedVideoUri != null) {
+                                        "Video selected • Tap to change"
+                                    } else {
+                                        "Tap to select a video (up to 15 MB)"
+                                    },
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    textAlign = TextAlign.Center
                                 )
                             }
                         }
-                    }
 
-                    OutlinedTextField(
-                        value = captionText,
-                        onValueChange = { if (it.length <= 200) captionText = it },
-                        label = { Text("Caption (optional)") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                } else {
-                    val gradient = STORY_GRADIENTS[selectedGradientIndex.coerceIn(STORY_GRADIENTS.indices)]
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(170.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(Brush.linearGradient(gradient))
-                            .padding(20.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = statusText.ifBlank { "Type your 24h status..." },
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = if (statusText.isBlank()) Color.White.copy(alpha = 0.65f) else Color.White,
-                            textAlign = TextAlign.Center,
-                            maxLines = 5,
-                            overflow = TextOverflow.Ellipsis
+                        OutlinedTextField(
+                            value = captionText,
+                            onValueChange = { if (it.length <= 200) captionText = it },
+                            label = { Text("Caption (optional)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        STORY_GRADIENTS.forEachIndexed { idx, colors ->
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(Brush.linearGradient(colors))
-                                    .border(
-                                        width = if (idx == selectedGradientIndex) 2.5.dp else 1.dp,
-                                        color = if (idx == selectedGradientIndex) MaterialTheme.colorScheme.onSurface else Color.White.copy(alpha = 0.5f),
-                                        shape = CircleShape
-                                    )
-                                    .clickable { selectedGradientIndex = idx }
+                    StoryMediaType.TEXT -> {
+                        val gradient = STORY_GRADIENTS[selectedGradientIndex.coerceIn(STORY_GRADIENTS.indices)]
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(170.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Brush.linearGradient(gradient))
+                                .padding(20.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = statusText.ifBlank { "Type your 24h status..." },
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (statusText.isBlank()) Color.White.copy(alpha = 0.65f) else Color.White,
+                                textAlign = TextAlign.Center,
+                                maxLines = 5,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                    }
 
-                    OutlinedTextField(
-                        value = statusText,
-                        onValueChange = { if (it.length <= 300) statusText = it },
-                        label = { Text("Status text") },
-                        maxLines = 3,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            STORY_GRADIENTS.forEachIndexed { idx, colors ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(Brush.linearGradient(colors))
+                                        .border(
+                                            width = if (idx == selectedGradientIndex) 2.5.dp else 1.dp,
+                                            color = if (idx == selectedGradientIndex) MaterialTheme.colorScheme.onSurface else Color.White.copy(alpha = 0.5f),
+                                            shape = CircleShape
+                                        )
+                                        .clickable { selectedGradientIndex = idx }
+                                )
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = statusText,
+                            onValueChange = { if (it.length <= 300) statusText = it },
+                            label = { Text("Status text") },
+                            maxLines = 3,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    if (mode == StoryMediaType.IMAGE) {
-                        selectedImageUri?.let { onPublishImageStory(it, captionText) }
-                    } else {
-                        onPublishTextStory(statusText, selectedGradientIndex)
+                    when (mode) {
+                        StoryMediaType.IMAGE -> selectedImageUri?.let { onPublishImageStory(it, captionText) }
+                        StoryMediaType.VIDEO -> selectedVideoUri?.let { onPublishVideoStory(it, captionText) }
+                        StoryMediaType.TEXT -> onPublishTextStory(statusText, selectedGradientIndex)
                     }
                 },
                 enabled = !isSubmitting && (
                     (mode == StoryMediaType.IMAGE && selectedImageUri != null) ||
+                        (mode == StoryMediaType.VIDEO && selectedVideoUri != null) ||
                         (mode == StoryMediaType.TEXT && statusText.isNotBlank())
                     ),
                 modifier = Modifier.testTag("publish_story_button")
@@ -574,7 +654,8 @@ fun FullScreenStoryViewerDialog(
         onMarkViewed(currentStory)
     }
 
-    val paused = isHoldPaused || showViewersDialog || isVaporizingDelete || replyText.isNotEmpty()
+    val isVideoSlide = currentStory.storyType == StoryMediaType.VIDEO
+    val paused = isHoldPaused || showViewersDialog || isVaporizingDelete || replyText.isNotEmpty() || isVideoSlide
     LaunchedEffect(currentStory.id, paused) {
         if (paused) return@LaunchedEffect
         val totalMs = 5500f
@@ -593,6 +674,7 @@ fun FullScreenStoryViewerDialog(
     } else {
         authorProfile?.displayName?.ifBlank { currentStory.authorName } ?: currentStory.authorName
     }
+    val displayAuthorVerified = if (isOwnStory) currentUser.verified else (authorProfile?.verified == true)
     val displayAuthorPhoto = if (isOwnStory) currentUser.photoUrl else (authorProfile?.photoUrl ?: currentStory.authorPhotoUrl)
 
     Dialog(
@@ -660,6 +742,104 @@ fun FullScreenStoryViewerDialog(
                                     color = Color.White,
                                     textAlign = TextAlign.Center
                                 )
+                            }
+                        } else if (slide.storyType == StoryMediaType.VIDEO) {
+                            val context = LocalContext.current
+                            val storageRepository = remember { StorageRepository() }
+                            var localVideoFile by remember(slide.id, slide.mediaUrl) { mutableStateOf<File?>(null) }
+                            var videoError by remember(slide.id, slide.mediaUrl) { mutableStateOf<String?>(null) }
+                            LaunchedEffect(slide.id, slide.mediaUrl) {
+                                videoError = null
+                                localVideoFile = null
+                                val rawUrl = slide.mediaUrl.orEmpty()
+                                if (rawUrl.isBlank()) {
+                                    videoError = "Video unavailable."
+                                } else if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) {
+                                    storageRepository.resolveMediaToCacheFile(
+                                        context,
+                                        rawUrl,
+                                        "story_${slide.id}.mp4"
+                                    ).onSuccess {
+                                        localVideoFile = it
+                                    }.onFailure {
+                                        videoError = it.localizedMessage ?: "Failed to load video story."
+                                    }
+                                }
+                            }
+                            val readyPath = if (slide.mediaUrl?.startsWith("http") == true) {
+                                slide.mediaUrl
+                            } else {
+                                localVideoFile?.absolutePath
+                            }
+
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                when {
+                                    videoError != null -> {
+                                        Text(
+                                            text = videoError.orEmpty(),
+                                            color = Color.White,
+                                            modifier = Modifier
+                                                .align(Alignment.Center)
+                                                .padding(24.dp),
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                    readyPath == null -> {
+                                        Column(
+                                            modifier = Modifier.align(Alignment.Center),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            CircularProgressIndicator(color = Color.White)
+                                            Spacer(modifier = Modifier.height(10.dp))
+                                            Text("Loading video story...", color = Color.White)
+                                        }
+                                    }
+                                    else -> {
+                                        AndroidView(
+                                            factory = { ctx ->
+                                                VideoView(ctx).apply {
+                                                    val controller = MediaController(ctx)
+                                                    controller.setAnchorView(this)
+                                                    setMediaController(controller)
+                                                    setVideoPath(readyPath)
+                                                    setOnPreparedListener { mp ->
+                                                        mp.isLooping = false
+                                                        progressFraction = 0.5f
+                                                        start()
+                                                    }
+                                                    setOnCompletionListener {
+                                                        progressFraction = 1f
+                                                        goNext()
+                                                    }
+                                                    setOnErrorListener { _, _, _ ->
+                                                        videoError = "Unable to play video story."
+                                                        true
+                                                    }
+                                                }
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(vertical = 84.dp)
+                                        )
+                                    }
+                                }
+                                if (slide.caption.isNotBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = Color.Black.copy(alpha = 0.58f),
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .padding(horizontal = 24.dp, vertical = 96.dp)
+                                    ) {
+                                        Text(
+                                            text = slide.caption,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = Color.White,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                        )
+                                    }
+                                }
                             }
                         } else {
                             val imageModel = rememberCoilImageModel(slide.mediaUrl)
@@ -759,12 +939,20 @@ fun FullScreenStoryViewerDialog(
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = displayAuthorName,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = displayAuthorName,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            if (displayAuthorVerified) {
+                                VerifiedBadge(size = 14.dp)
+                            }
+                        }
                         Text(
                             text = formatStoryRelativeTime(currentStory.createdAt?.toDate()?.time),
                             style = MaterialTheme.typography.labelSmall,
@@ -962,10 +1150,18 @@ fun FullScreenStoryViewerDialog(
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column {
-                                    Text(
-                                        text = viewer?.displayName ?: "SHONGI User",
-                                        style = MaterialTheme.typography.titleSmall
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = viewer?.displayName ?: "SHONGI User",
+                                            style = MaterialTheme.typography.titleSmall
+                                        )
+                                        if (viewer?.verified == true) {
+                                            VerifiedBadge(size = 14.dp)
+                                        }
+                                    }
                                     viewer?.username?.takeIf { it.isNotBlank() }?.let { un ->
                                         Text(
                                             text = "@$un",

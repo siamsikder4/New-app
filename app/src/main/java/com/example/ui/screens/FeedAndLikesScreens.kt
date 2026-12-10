@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -57,12 +59,16 @@ import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -110,17 +116,23 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.example.data.model.CallType
 import com.example.data.model.FeedPost
 import com.example.data.model.PostComment
+import com.example.data.model.UiState
 import com.example.data.model.UserLike
 import com.example.data.model.UserProfile
 import com.example.ui.components.AnimatedChatImage
 import com.example.ui.components.ChatDateFormatter
+import com.example.ui.components.ErrorScreenState
 import com.example.ui.components.FullScreenImageDialog
+import com.example.ui.components.LoadingScreenState
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VaporizeContainer
+import com.example.ui.components.VerifiedBadge
 import com.example.ui.theme.AwayAmber
 import com.example.ui.theme.OliveAccentDeep
 import com.example.ui.theme.OliveHeaderGreen
@@ -138,12 +150,16 @@ fun FeedScreen(
     currentUser: UserProfile,
     onOpenUserProfile: (String) -> Unit,
     onOpenConversation: (String) -> Unit = {},
+    onStartCall: (UserProfile, CallType) -> Unit = { _, _ -> },
+    onCreateGroup: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val feedPosts by viewModel.feedPosts.collectAsStateWithLifecycle()
     val activeStories by viewModel.activeStories.collectAsStateWithLifecycle()
     val peerProfiles by viewModel.peerProfiles.collectAsStateWithLifecycle()
+    val likedByMeUids by viewModel.likedByMeUids.collectAsStateWithLifecycle()
+    val mutualMatchUids by viewModel.mutualMatchUids.collectAsStateWithLifecycle()
     val isPublishing by viewModel.isPublishingPost.collectAsStateWithLifecycle()
     val isPublishingStory by viewModel.isPublishingStory.collectAsStateWithLifecycle()
     val actionMessage by viewModel.actionMessage.collectAsStateWithLifecycle()
@@ -155,6 +171,11 @@ fun FeedScreen(
     var viewingStoryAuthorUid by remember { mutableStateOf<String?>(null) }
     var commentsPost by remember { mutableStateOf<FeedPost?>(null) }
     var zoomedImageUrl by remember { mutableStateOf<String?>(null) }
+    var isOpeningChat by remember { mutableStateOf(false) }
+
+    LaunchedEffect(feedPosts) {
+        viewModel.ensureProfilesLoaded(feedPosts.map { it.authorUid })
+    }
 
     LaunchedEffect(actionMessage) {
         actionMessage?.let {
@@ -301,6 +322,22 @@ fun FeedScreen(
                         }
                     }
 
+                    // Embedded User Search & Contacts Match (moved from removed Home tab)
+                    item(key = "feed_user_search", contentType = "user_search") {
+                        EmbeddedUserSearchSection(
+                            viewModel = viewModel,
+                            likedByMeUids = likedByMeUids,
+                            mutualMatchUids = mutualMatchUids,
+                            isOpeningChat = isOpeningChat,
+                            onOpeningChatChange = { isOpeningChat = it },
+                            onOpenConversation = onOpenConversation,
+                            onOpenUserProfile = onOpenUserProfile,
+                            onStartCall = onStartCall,
+                            onCreateGroup = onCreateGroup,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)
+                        )
+                    }
+
                     // Category Filter Row
                     item(key = "feed_category_filters", contentType = "category_filters") {
                         Row(
@@ -380,10 +417,16 @@ fun FeedScreen(
                             contentType = { "feed_post" }
                         ) { post ->
                             val authorPeer = peerProfiles[post.authorUid]
+                            val authorVerified = if (post.authorUid == currentUser.uid) {
+                                currentUser.verified
+                            } else {
+                                authorPeer?.verified == true
+                            }
                             FeedPostCard(
                                 post = post,
                                 currentUserId = currentUser.uid,
                                 isAuthorOnline = authorPeer?.isEffectivelyOnline() == true,
+                                isAuthorVerified = authorVerified,
                                 onAuthorClick = { onOpenUserProfile(post.authorUid) },
                                 onToggleLike = { viewModel.togglePostLike(post) },
                                 onOpenComments = { commentsPost = post },
@@ -428,6 +471,11 @@ fun FeedScreen(
             onDismiss = { showCreateStoryDialog = false },
             onPublishImageStory = { uri, caption ->
                 viewModel.publishImageStory(context, uri, caption) {
+                    showCreateStoryDialog = false
+                }
+            },
+            onPublishVideoStory = { uri, caption ->
+                viewModel.publishVideoStory(context, uri, caption) {
                     showCreateStoryDialog = false
                 }
             },
@@ -493,6 +541,7 @@ fun FeedPostCard(
     post: FeedPost,
     currentUserId: String,
     isAuthorOnline: Boolean = false,
+    isAuthorVerified: Boolean = false,
     onAuthorClick: () -> Unit,
     onToggleLike: () -> Unit,
     onOpenComments: () -> Unit,
@@ -564,15 +613,19 @@ fun FeedPostCard(
                         Column(modifier = Modifier.weight(1f)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Text(
                                     text = post.authorName.ifBlank { "@${post.authorUsername}" },
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
+                                if (isAuthorVerified) {
+                                    VerifiedBadge(size = 15.dp)
+                                }
                                 val pillColors = categoryPillColors(post.category)
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
@@ -1001,9 +1054,14 @@ fun PostCommentsBottomSheet(
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val peerProfiles by viewModel.peerProfiles.collectAsStateWithLifecycle()
     val comments by remember(post.id) {
         viewModel.observePostComments(post.id)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
+
+    LaunchedEffect(comments) {
+        viewModel.ensureProfilesLoaded(comments.map { it.authorUid })
+    }
 
     var sortMode by remember { mutableStateOf(CommentSortMode.BEST) }
     var collapsedIds by remember(post.id) { mutableStateOf<Set<String>>(emptySet()) }
@@ -1128,10 +1186,16 @@ fun PostCommentsBottomSheet(
                         key = { it.comment.id },
                         contentType = { "reddit_comment" }
                     ) { node ->
+                        val commenterVerified = if (node.comment.authorUid == currentUser.uid) {
+                            currentUser.verified
+                        } else {
+                            peerProfiles[node.comment.authorUid]?.verified == true
+                        }
                         RedditThreadedCommentRow(
                             node = node,
                             postAuthorUid = post.authorUid,
                             currentUserId = currentUser.uid,
+                            isAuthorVerified = commenterVerified,
                             onAuthorClick = { onAuthorClick(node.comment.authorUid) },
                             onToggleUpvote = { viewModel.toggleCommentUpvote(post.id, node.comment) },
                             onReplyClick = { replyingTo = node.comment },
@@ -1264,6 +1328,7 @@ private fun RedditThreadedCommentRow(
     node: ThreadedCommentNode,
     postAuthorUid: String,
     currentUserId: String,
+    isAuthorVerified: Boolean = false,
     onAuthorClick: () -> Unit,
     onToggleUpvote: () -> Unit,
     onReplyClick: () -> Unit,
@@ -1318,7 +1383,7 @@ private fun RedditThreadedCommentRow(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(10.dp))
@@ -1334,8 +1399,12 @@ private fun RedditThreadedCommentRow(
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
+                    if (isAuthorVerified) {
+                        VerifiedBadge(size = 14.dp)
+                    }
                     if (isOp) {
                         Surface(
                             shape = RoundedCornerShape(6.dp),
@@ -1526,15 +1595,18 @@ fun LikesScreen(
     currentUser: UserProfile,
     onOpenConversation: (String) -> Unit,
     onOpenUserProfile: (String) -> Unit,
-    onStartVoiceCall: (UserProfile) -> Unit,
+    onStartCall: (UserProfile, CallType) -> Unit,
+    onCreateGroup: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val userLikes by viewModel.userLikes.collectAsStateWithLifecycle()
     val mutualMatchUids by viewModel.mutualMatchUids.collectAsStateWithLifecycle()
+    val likedByMeUids by viewModel.likedByMeUids.collectAsStateWithLifecycle()
     val peerProfiles by viewModel.peerProfiles.collectAsStateWithLifecycle()
     val actionMessage by viewModel.actionMessage.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Liked You, 1 = Your Likes
+    var isOpeningChat by remember { mutableStateOf(false) }
 
     LaunchedEffect(actionMessage) {
         actionMessage?.let {
@@ -1574,11 +1646,26 @@ fun LikesScreen(
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
-                            text = "Real connections from people who liked you",
+                            text = "Search users or view people who liked you",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                }
+
+                // Embedded User Search & Contacts Match
+                item(key = "likes_user_search", contentType = "user_search") {
+                    EmbeddedUserSearchSection(
+                        viewModel = viewModel,
+                        likedByMeUids = likedByMeUids,
+                        mutualMatchUids = mutualMatchUids,
+                        isOpeningChat = isOpeningChat,
+                        onOpeningChatChange = { isOpeningChat = it },
+                        onOpenConversation = onOpenConversation,
+                        onOpenUserProfile = onOpenUserProfile,
+                        onStartCall = onStartCall,
+                        onCreateGroup = onCreateGroup
+                    )
                 }
 
                 // Olive summary card
@@ -1640,13 +1727,23 @@ fun LikesScreen(
                                                 isOnline = peer.isEffectivelyOnline()
                                             )
                                             Spacer(modifier = Modifier.height(8.dp))
-                                            Text(
-                                                text = peer.displayName,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.Center
+                                            ) {
+                                                Text(
+                                                    text = peer.displayName,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                if (peer.verified) {
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    VerifiedBadge(size = 14.dp)
+                                                }
+                                            }
                                             Spacer(modifier = Modifier.height(8.dp))
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
@@ -1671,7 +1768,7 @@ fun LikesScreen(
                                                     )
                                                 }
                                                 IconButton(
-                                                    onClick = { onStartVoiceCall(peer) },
+                                                    onClick = { onStartCall(peer, CallType.VOICE) },
                                                     modifier = Modifier
                                                         .weight(1f)
                                                         .clip(RoundedCornerShape(12.dp))
@@ -1749,7 +1846,7 @@ fun LikesScreen(
                                     text = if (selectedTab == 0) {
                                         "Complete your profile and post on the Feed so people on SHONGI can discover you."
                                     } else {
-                                        "Explore the Discover tab and tap the heart icon on people you'd love to connect with."
+                                        "Search by @username above and tap the heart icon on people you'd love to connect with."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1792,16 +1889,46 @@ fun LikesScreen(
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = peer.displayName,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = peer.displayName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (peer.verified) {
+                                            VerifiedBadge(size = 15.dp)
+                                        }
+                                    }
                                     Text(
                                         text = if (isMatch) "Mutual Match • @${peer.username}" else "@${peer.username}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = if (isMatch) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                }
+                                if (viewModel.isCurrentUserSuperAdmin) {
+                                    IconButton(
+                                        onClick = { viewModel.toggleUserVerified(peer) },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (peer.verified) Color(0xFF1D9BF0).copy(alpha = 0.16f)
+                                                else MaterialTheme.colorScheme.surfaceVariant
+                                            )
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Verified,
+                                            contentDescription = if (peer.verified) "Remove Blue Badge" else "Grant Blue Badge",
+                                            tint = if (peer.verified) Color(0xFF1D9BF0) else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(6.dp))
                                 }
                                 IconButton(
                                     onClick = { viewModel.toggleLikeUser(peer) },
@@ -1889,5 +2016,218 @@ private fun resolveLikePeerProfile(
         )
     } else {
         UserProfile(uid = peerUid, username = peerUid.take(8), displayName = "SHONGI Member")
+    }
+}
+
+@Composable
+fun EmbeddedUserSearchSection(
+    viewModel: MainViewModel,
+    likedByMeUids: Set<String>,
+    mutualMatchUids: Set<String>,
+    isOpeningChat: Boolean,
+    onOpeningChatChange: (Boolean) -> Unit,
+    onOpenConversation: (String) -> Unit,
+    onOpenUserProfile: (String) -> Unit,
+    onStartCall: (UserProfile, CallType) -> Unit,
+    onCreateGroup: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val query by viewModel.userSearchQuery.collectAsStateWithLifecycle()
+    val usersState by viewModel.discoveredUsers.collectAsStateWithLifecycle()
+    val contactMatches by viewModel.contactMatches.collectAsStateWithLifecycle()
+    var showContactsConsentDialog by remember { mutableStateOf(false) }
+
+    val contactsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.matchContactsWithRegisteredUsers(context)
+        } else {
+            viewModel.showActionMessage("Contacts permission denied. You can still search by @username.")
+        }
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = viewModel::searchUsers,
+            placeholder = { Text("Search users by @username or name...") },
+            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { viewModel.searchUsers("") }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                    }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(22.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("embedded_user_search_input")
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(
+                onClick = {
+                    val granted = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.READ_CONTACTS
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (granted) {
+                        viewModel.matchContactsWithRegisteredUsers(context)
+                    } else {
+                        showContactsConsentDialog = true
+                    }
+                },
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("embedded_contacts_match_button")
+            ) {
+                Icon(Icons.Rounded.Contacts, contentDescription = null, modifier = Modifier.size(17.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Find from Contacts", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (onCreateGroup != null) {
+                OutlinedButton(
+                    onClick = onCreateGroup,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.testTag("embedded_new_group_button")
+                ) {
+                    Icon(Icons.Rounded.GroupAdd, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Group", maxLines = 1)
+                }
+            }
+        }
+
+        val cleanQuery = query.trim().removePrefix("@")
+        if (cleanQuery.length >= 2) {
+            when (val state = usersState) {
+                is UiState.Loading -> LoadingScreenState("Searching users...")
+                is UiState.Error -> ErrorScreenState(state.message)
+                is UiState.Success -> {
+                    if (state.data.isEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = WarmSandCard.copy(alpha = 0.65f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "No users matched \"$query\". Try their exact @username.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(14.dp)
+                            )
+                        }
+                    } else {
+                        state.data.forEach { user ->
+                            FriendConnectionCard(
+                                user = user,
+                                isLiked = likedByMeUids.contains(user.uid),
+                                isMutualMatch = mutualMatchUids.contains(user.uid),
+                                onToggleLike = { viewModel.toggleLikeUser(user) },
+                                onViewProfile = { onOpenUserProfile(user.uid) },
+                                onStartChat = {
+                                    if (!isOpeningChat) {
+                                        onOpeningChatChange(true)
+                                        scope.launch {
+                                            viewModel.openDirectChat(user)
+                                                .onSuccess { cid ->
+                                                    onOpeningChatChange(false)
+                                                    onOpenConversation(cid)
+                                                }
+                                                .onFailure { err ->
+                                                    onOpeningChatChange(false)
+                                                    viewModel.showActionMessage(err.localizedMessage ?: "Failed to open chat")
+                                                }
+                                        }
+                                    }
+                                },
+                                onVoiceCall = { onStartCall(user, CallType.VOICE) },
+                                onVideoCall = { onStartCall(user, CallType.VIDEO) },
+                                showAdminVerifyAction = viewModel.isCurrentUserSuperAdmin,
+                                onToggleVerify = { viewModel.toggleUserVerified(user) }
+                            )
+                        }
+                    }
+                }
+            }
+        } else if (contactMatches.isNotEmpty()) {
+            Text(
+                text = "PEOPLE FROM YOUR CONTACTS",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            contactMatches.forEach { user ->
+                FriendConnectionCard(
+                    user = user,
+                    isLiked = likedByMeUids.contains(user.uid),
+                    isMutualMatch = mutualMatchUids.contains(user.uid),
+                    onToggleLike = { viewModel.toggleLikeUser(user) },
+                    onViewProfile = { onOpenUserProfile(user.uid) },
+                    onStartChat = {
+                        if (!isOpeningChat) {
+                            onOpeningChatChange(true)
+                            scope.launch {
+                                viewModel.openDirectChat(user)
+                                    .onSuccess { cid ->
+                                        onOpeningChatChange(false)
+                                        onOpenConversation(cid)
+                                    }
+                                    .onFailure { err ->
+                                        onOpeningChatChange(false)
+                                        viewModel.showActionMessage(err.localizedMessage ?: "Failed to open chat")
+                                    }
+                            }
+                        }
+                    },
+                    onVoiceCall = { onStartCall(user, CallType.VOICE) },
+                    onVideoCall = { onStartCall(user, CallType.VIDEO) },
+                    showAdminVerifyAction = viewModel.isCurrentUserSuperAdmin,
+                    onToggleVerify = { viewModel.toggleUserVerified(user) }
+                )
+            }
+        }
+    }
+
+    if (showContactsConsentDialog) {
+        AlertDialog(
+            onDismissRequest = { showContactsConsentDialog = false },
+            title = { Text("Match Your Contacts") },
+            text = {
+                Text("SHONGI only checks contact names locally to look up matching @usernames. Your full address book is never stored or uploaded.")
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showContactsConsentDialog = false
+                    contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                }) {
+                    Text("Continue")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showContactsConsentDialog = false }) {
+                    Text("Not now")
+                }
+            }
+        )
     }
 }

@@ -3,6 +3,7 @@ package com.example.media
 import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
@@ -43,6 +44,7 @@ class VoiceCallEngine(
     private var captureJob: Job? = null
     private var playbackJob: Job? = null
     private var audioTrack: AudioTrack? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
     private var activeCallId: String? = null
     private var lastPlayedSeq = -1
 
@@ -62,6 +64,42 @@ class VoiceCallEngine(
             audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
             @Suppress("DEPRECATION")
             audioManager.isSpeakerphoneOn = enabled
+        }
+    }
+
+    private fun requestCallAudioFocus() {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (audioFocusRequest == null) {
+                    val attrs = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                    audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                        .setAudioAttributes(attrs)
+                        .setOnAudioFocusChangeListener {}
+                        .build()
+                }
+                audioFocusRequest?.let { audioManager.requestAudioFocus(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.requestAudioFocus(
+                    null,
+                    AudioManager.STREAM_VOICE_CALL,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+                )
+            }
+        }
+    }
+
+    private fun abandonCallAudioFocus() {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.abandonAudioFocus(null)
+            }
         }
     }
 
@@ -132,73 +170,121 @@ class VoiceCallEngine(
         hasMicPermission: Boolean,
         speakerEnabled: Boolean,
     ) {
-        if (activeCallId == call.id && captureJob?.isActive == true) return
+        val isSameCall = activeCallId == call.id
+        if (isSameCall && captureJob?.isActive == true) {
+            setSpeakerphone(speakerEnabled)
+            return
+        }
         stopTones()
         activeCallId = call.id
-        lastPlayedSeq = -1
+        if (!isSameCall) {
+            lastPlayedSeq = -1
+        }
+        requestCallAudioFocus()
         setSpeakerphone(speakerEnabled)
 
-        startPlaybackListener(call.id, currentUid)
+        if (!isSameCall || playbackJob?.isActive != true) {
+            startPlaybackListener(call.id, currentUid)
+        }
         if (!hasMicPermission) return
 
+        captureJob?.cancel()
         captureJob = scope.launch {
-            val minBuf = AudioRecord.getMinBufferSize(
-                SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT
-            ).coerceAtLeast(CHUNK_SAMPLES * 2)
+            val probeConfigs = listOf(
+                16000 to MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                16000 to MediaRecorder.AudioSource.MIC,
+                8000 to MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                8000 to MediaRecorder.AudioSource.MIC,
+            )
 
-            val recorder = runCatching {
-                AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                    SAMPLE_RATE,
+            var selectedRate = SAMPLE_RATE
+            var recorder: AudioRecord? = null
+            for ((rate, source) in probeConfigs) {
+                val samplesForProbe = if (rate == 16000) CHUNK_SAMPLES * 2 else CHUNK_SAMPLES
+                val minBuf = AudioRecord.getMinBufferSize(
+                    rate,
                     AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                    minBuf * 2
+                    AudioFormat.ENCODING_PCM_16BIT
                 )
-            }.getOrNull() ?: return@launch
+                if (minBuf <= 0) continue
+                val bufBytes = minBuf.coerceAtLeast(samplesForProbe * 2) * 2
+                val candidate = runCatching {
+                    AudioRecord(
+                        source,
+                        rate,
+                        AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT,
+                        bufBytes
+                    )
+                }.getOrNull()
+                if (candidate != null && candidate.state == AudioRecord.STATE_INITIALIZED) {
+                    recorder = candidate
+                    selectedRate = rate
+                    break
+                } else {
+                    runCatching { candidate?.release() }
+                }
+            }
+            val activeRecorder = recorder ?: return@launch
 
-            val pcmBuffer = ShortArray(CHUNK_SAMPLES)
+            val is16k = selectedRate == 16000
+            val readSamplesTarget = if (is16k) CHUNK_SAMPLES * 2 else CHUNK_SAMPLES
+            val rawBuffer = ShortArray(readSamplesTarget)
+            val pcm8k = ShortArray(CHUNK_SAMPLES)
             var seq = 0
 
             try {
-                if (recorder.state == AudioRecord.STATE_INITIALIZED) {
-                    recorder.startRecording()
-                    while (isActive) {
-                        var offset = 0
-                        while (offset < CHUNK_SAMPLES && isActive) {
-                            val read = recorder.read(pcmBuffer, offset, CHUNK_SAMPLES - offset)
-                            if (read <= 0) break
-                            offset += read
+                activeRecorder.startRecording()
+                while (isActive) {
+                    var offset = 0
+                    while (offset < readSamplesTarget && isActive) {
+                        val read = activeRecorder.read(rawBuffer, offset, readSamplesTarget - offset)
+                        if (read <= 0) {
+                            delay(25L)
+                            break
                         }
-                        if (offset <= 0) continue
+                        offset += read
+                    }
+                    if (offset <= 0) continue
 
-                        if (isMicMuted) {
-                            _audioLevel.value = 0f
-                            continue
-                        }
+                    if (isMicMuted) {
+                        _audioLevel.value = 0f
+                        continue
+                    }
 
-                        var peak = 0
-                        for (i in 0 until offset) {
-                            val a = abs(pcmBuffer[i].toInt())
-                            if (a > peak) peak = a
+                    val outCount: Int
+                    val outPcm: ShortArray
+                    if (is16k) {
+                        outCount = (offset / 2).coerceAtMost(CHUNK_SAMPLES)
+                        for (i in 0 until outCount) {
+                            pcm8k[i] = rawBuffer[i * 2]
                         }
-                        val normLevel = (peak / 18000f).coerceIn(0f, 1f)
-                        _audioLevel.value = normLevel
+                        outPcm = pcm8k
+                    } else {
+                        outCount = offset.coerceAtMost(CHUNK_SAMPLES)
+                        outPcm = rawBuffer
+                    }
+                    if (outCount <= 0) continue
 
-                        // Skip sending pure silence frames to conserve bandwidth
-                        if (peak > 140) {
-                            val encoded = ImaAdpcmCodec.encode(pcmBuffer, offset)
-                            val b64 = Base64.encodeToString(encoded, Base64.NO_WRAP)
-                            callRepository.sendAudioFrame(call, seq++, b64)
-                        }
+                    var peak = 0
+                    for (i in 0 until outCount) {
+                        val a = abs(outPcm[i].toInt())
+                        if (a > peak) peak = a
+                    }
+                    val normLevel = (peak / 14000f).coerceIn(0f, 1f)
+                    _audioLevel.value = normLevel
+
+                    if (peak > 35 || seq % 4 == 0) {
+                        val encoded = ImaAdpcmCodec.encode(outPcm, outCount)
+                        val b64 = Base64.encodeToString(encoded, Base64.NO_WRAP)
+                        callRepository.sendAudioFrame(call, seq++, b64)
                     }
                 }
             } catch (_: Exception) {
             } finally {
                 runCatching {
-                    recorder.stop()
-                    recorder.release()
+                    activeRecorder.stop()
+                    activeRecorder.release()
                 }
                 _audioLevel.value = 0f
             }
@@ -207,6 +293,12 @@ class VoiceCallEngine(
 
     private fun startPlaybackListener(callId: String, currentUid: String) {
         playbackJob?.cancel()
+        runCatching {
+            audioTrack?.stop()
+            audioTrack?.release()
+        }
+        audioTrack = null
+
         val minOutBuf = AudioTrack.getMinBufferSize(
             SAMPLE_RATE,
             AudioFormat.CHANNEL_OUT_MONO,
@@ -250,7 +342,7 @@ class VoiceCallEngine(
                             val a = abs(s.toInt())
                             if (a > peak) peak = a
                         }
-                        _audioLevel.value = maxOf(_audioLevel.value, (peak / 18000f).coerceIn(0f, 1f))
+                        _audioLevel.value = maxOf(_audioLevel.value, (peak / 14000f).coerceIn(0f, 1f))
                         runCatching { track?.write(pcm, 0, pcm.size) }
                     }
                 }
@@ -271,6 +363,7 @@ class VoiceCallEngine(
             audioTrack?.release()
         }
         audioTrack = null
+        abandonCallAudioFocus()
         runCatching {
             @Suppress("DEPRECATION")
             audioManager.isSpeakerphoneOn = false

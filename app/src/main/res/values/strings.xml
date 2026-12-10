@@ -1,8 +1,8 @@
 <resources>
     <string name="app_name">SHONGI</string>
-    <string name="notification_channel_direct_id">siamchat_direct_messages</string>
+    <string name="notification_channel_direct_id">siamchat_direct_messages_v2</string>
     <string name="notification_channel_direct_name">Direct Messages</string>
-    <string name="notification_channel_group_id">siamchat_group_messages</string>
+    <string name="notification_channel_group_id">siamchat_group_messages_v2</string>
     <string name="notification_channel_group_name">Group Messages</string>
     <string name="notification_channel_calls_id">shongi_incoming_calls</string>
     <string name="notification_channel_calls_name">Incoming Calls</string>

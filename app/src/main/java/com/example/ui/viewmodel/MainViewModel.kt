@@ -369,6 +369,7 @@ class MainViewModel(
             }
         }
         viewModelScope.launch {
+            authRepository.ensureSuperAdminVerified()
             authRepository.setOnlinePresence(_appPreferences.value.showOnlineStatus)
             syncFcmToken()
         }
@@ -405,6 +406,52 @@ class MainViewModel(
 
     fun updateChatFilter(filter: ChatFilter) {
         _selectedFilter.value = filter
+    }
+
+    val isCurrentUserSuperAdmin: Boolean
+        get() = authRepository.isSuperAdmin()
+
+    fun toggleUserVerified(targetUser: UserProfile) {
+        if (!authRepository.isSuperAdmin()) return
+        val newVerified = !targetUser.verified
+        viewModelScope.launch {
+            authRepository.setUserVerified(targetUser.uid, newVerified)
+                .onSuccess {
+                    val updatedUser = targetUser.copy(verified = newVerified)
+                    _peerProfiles.value = _peerProfiles.value + (targetUser.uid to updatedUser)
+                    val currentDiscover = _discoveredUsers.value
+                    if (currentDiscover is UiState.Success) {
+                        _discoveredUsers.value = UiState.Success(
+                            currentDiscover.data.map { if (it.uid == targetUser.uid) updatedUser else it }
+                        )
+                    }
+                    _contactMatches.value = _contactMatches.value.map {
+                        if (it.uid == targetUser.uid) updatedUser else it
+                    }
+                    _actionMessage.value = if (newVerified) {
+                        "Blue verified badge granted to ${targetUser.displayName}."
+                    } else {
+                        "Blue verified badge removed from ${targetUser.displayName}."
+                    }
+                }
+                .onFailure {
+                    _actionMessage.value = it.localizedMessage ?: "Failed to update verification badge."
+                }
+        }
+    }
+
+    fun ensureProfilesLoaded(uids: List<String>) {
+        val missing = uids.filter {
+            it.isNotBlank() && it != currentUserId && !_peerProfiles.value.containsKey(it)
+        }.distinct()
+        if (missing.isEmpty()) return
+        viewModelScope.launch {
+            chatRepository.getUsersByIds(missing).onSuccess { map ->
+                if (map.isNotEmpty()) {
+                    _peerProfiles.value = _peerProfiles.value + map
+                }
+            }
+        }
     }
 
     fun searchUsers(query: String) {
@@ -631,6 +678,48 @@ class MainViewModel(
                             }
                             .onFailure {
                                 _actionMessage.value = it.localizedMessage ?: "Failed to publish story."
+                            }
+                        _isPublishingStory.value = false
+                    }
+                    is UploadState.Error -> {
+                        _actionMessage.value = state.message
+                        _isPublishingStory.value = false
+                    }
+                    is UploadState.Progress -> Unit
+                }
+            }
+        }
+    }
+
+    fun publishVideoStory(context: Context, uri: Uri, caption: String, onComplete: () -> Unit) {
+        val current = (currentUserProfile.value as? UiState.Success)?.data ?: return
+        val repo = storyRepository ?: return
+        if (_isPublishingStory.value) return
+        viewModelScope.launch {
+            _isPublishingStory.value = true
+            val visibleUids = (friendUids.value + currentUserId).distinct()
+            storageRepository.uploadFile(
+                context = context,
+                uri = uri,
+                storagePath = "storyMedia/$currentUserId",
+                category = MediaCategory.VIDEO,
+                fallbackMime = "video/mp4",
+                participantUids = visibleUids
+            ).collect { state ->
+                when (state) {
+                    is UploadState.Success -> {
+                        repo.publishVideoStory(
+                            author = current,
+                            mediaUrl = state.downloadUrl,
+                            caption = caption,
+                            friendUids = friendUids.value.toList()
+                        )
+                            .onSuccess {
+                                _actionMessage.value = "Video story shared with friends!"
+                                onComplete()
+                            }
+                            .onFailure {
+                                _actionMessage.value = it.localizedMessage ?: "Failed to publish video story."
                             }
                         _isPublishingStory.value = false
                     }

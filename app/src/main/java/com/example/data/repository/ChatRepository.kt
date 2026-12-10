@@ -336,6 +336,7 @@ class ChatRepository(
                 "replyToSenderName" to replyTo?.senderName?.take(80)?.takeIf { it.isNotBlank() },
                 "replyToPreview" to replyTo?.let { previewForMessage(it).take(200) }?.takeIf { it.isNotBlank() },
                 "readBy" to listOf(uid),
+                "reactions" to emptyMap<String, String>(),
                 "edited" to false,
                 "deleted" to false,
                 "createdAt" to FieldValue.serverTimestamp(),
@@ -353,33 +354,90 @@ class ChatRepository(
                 MessageType.SYSTEM -> trimmedText.take(120)
             }
 
-            val updatedUnread = conversation.unreadCounts.toMutableMap()
-            conversation.participantUids.forEach { participantUid ->
-                if (participantUid == uid) {
-                    updatedUnread[participantUid] = 0L
-                } else {
-                    val prev = (updatedUnread[participantUid] as? Number)?.toLong() ?: 0L
-                    updatedUnread[participantUid] = prev + 1L
-                }
-            }
-
-            convRef.update(
-                mapOf(
+            runCatching {
+                val convUpdates = mutableMapOf<String, Any>(
                     "lastMessageText" to preview,
                     "lastMessageType" to type.name,
                     "lastMessageSenderId" to uid,
                     "lastMessageAt" to FieldValue.serverTimestamp(),
-                    "unreadCounts" to updatedUnread,
-                    "typingAt.$uid" to FieldValue.delete(),
+                    "unreadCounts.$uid" to 0L,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
-            ).await()
+                conversation.participantUids.forEach { participantUid ->
+                    if (participantUid != uid) {
+                        convUpdates["unreadCounts.$participantUid"] = FieldValue.increment(1L)
+                    }
+                }
+                if (conversation.typingAt.containsKey(uid)) {
+                    convUpdates["typingAt.$uid"] = FieldValue.delete()
+                }
+                convRef.update(convUpdates).await()
+            }.onFailure {
+                // Fallback with fresh snapshot if dot-path map update hit stale/missing field edge case
+                runCatching {
+                    val freshSnap = convRef.get().await()
+                    val participants = (freshSnap.get("participantUids") as? List<*>)
+                        ?.filterIsInstance<String>()
+                        ?.ifEmpty { conversation.participantUids }
+                        ?: conversation.participantUids
+                    @Suppress("UNCHECKED_CAST")
+                    val existingUnread = (freshSnap.get("unreadCounts") as? Map<String, Any?>).orEmpty()
+                    val updatedUnread = mutableMapOf<String, Long>()
+                    participants.forEach { participantUid ->
+                        updatedUnread[participantUid] = if (participantUid == uid) 0L
+                        else ((existingUnread[participantUid] as? Number)?.toLong() ?: 0L) + 1L
+                    }
+                    convRef.update(
+                        mapOf(
+                            "lastMessageText" to preview,
+                            "lastMessageType" to type.name,
+                            "lastMessageSenderId" to uid,
+                            "lastMessageAt" to FieldValue.serverTimestamp(),
+                            "unreadCounts" to updatedUnread,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    ).await()
+                }
+            }
 
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, targetPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleMessageReaction(
+        conversationId: String,
+        message: ChatMessage,
+        emoji: String,
+    ): Result<Unit> {
+        val uid = requireUserId()
+        if (message.id.isBlank() || message.deleted) return Result.success(Unit)
+        val cleanEmoji = emoji.trim().take(16)
+        if (cleanEmoji.isEmpty()) return Result.success(Unit)
+        val msgRef = db.collection("conversations").document(conversationId)
+            .collection("messages").document(message.id)
+        return try {
+            val updated = message.reactions.toMutableMap()
+            if (updated[uid] == cleanEmoji) {
+                updated.remove(uid)
+            } else {
+                updated[uid] = cleanEmoji
+            }
+            msgRef.update(
+                mapOf(
+                    "reactions" to updated,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, msgRef.path)
             Result.failure(e)
         }
     }

@@ -18,6 +18,7 @@ import com.example.data.repository.ChatRepository
 import com.example.data.repository.MediaCategory
 import com.example.data.repository.StorageRepository
 import com.example.data.repository.UploadState
+import com.example.media.ShongiSoundPlayer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -49,6 +50,7 @@ class ChatDetailViewModel(
     val conversationId: String,
     val currentUserId: String,
     private val preferencesRepository: ThemePreferencesRepository? = null,
+    private val appContext: Context? = null,
 ) : ViewModel() {
 
     val conversation: StateFlow<UiState<Conversation?>> =
@@ -159,6 +161,31 @@ class ChatDetailViewModel(
                 val unread = msgs.filter { !it.readBy.contains(currentUserId) }
                 if (conv.unreadCountFor(currentUserId) > 0 || (prefs.readReceiptsEnabled && unread.isNotEmpty())) {
                     chatRepository.markConversationRead(conv, unread, sendReadReceipts = prefs.readReceiptsEnabled)
+                }
+            }
+        }
+        viewModelScope.launch {
+            var initialized = false
+            val seenMessageIds = mutableSetOf<String>()
+            allMessages.collect { msgState ->
+                if (msgState is UiState.Success) {
+                    val msgs = msgState.data
+                    if (!initialized) {
+                        msgs.forEach { seenMessageIds.add(it.id) }
+                        initialized = true
+                    } else {
+                        val hasNewPeerMsg = msgs.any {
+                            !seenMessageIds.contains(it.id) &&
+                                it.senderId != currentUserId &&
+                                !it.deleted &&
+                                it.messageType != MessageType.SYSTEM
+                        }
+                        msgs.forEach { seenMessageIds.add(it.id) }
+                        val ctx = appContext
+                        if (hasNewPeerMsg && ctx != null && _appPreferences.value.notificationSoundEnabled) {
+                            ShongiSoundPlayer.playMessageChime(ctx)
+                        }
+                    }
                 }
             }
         }
@@ -347,6 +374,13 @@ class ChatDetailViewModel(
         viewModelScope.launch {
             chatRepository.deleteMessage(conversationId, messageId)
                 .onFailure { _statusMessage.value = it.localizedMessage ?: "Failed to delete message" }
+        }
+    }
+
+    fun toggleMessageReaction(message: ChatMessage, emoji: String) {
+        viewModelScope.launch {
+            chatRepository.toggleMessageReaction(conversationId, message, emoji)
+                .onFailure { _statusMessage.value = it.localizedMessage ?: "Failed to react to message" }
         }
     }
 

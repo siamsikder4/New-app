@@ -189,7 +189,7 @@ fun ActiveCallScreen(
         }
     }
 
-    LaunchedEffect(status, hasMicPermission) {
+    LaunchedEffect(currentCall?.id, status, hasMicPermission, isCaller) {
         val active = currentCall ?: return@LaunchedEffect
         when (status) {
             CallStatus.RINGING -> {
@@ -200,15 +200,13 @@ fun ActiveCallScreen(
                 }
             }
             CallStatus.ACTIVE -> {
-                if (!didStartSession) {
-                    didStartSession = true
-                    callEngine.startActiveVoiceSession(
-                        call = active,
-                        currentUid = currentUserId,
-                        hasMicPermission = hasMicPermission,
-                        speakerEnabled = isSpeakerOn || isVideoCall
-                    )
-                }
+                didStartSession = true
+                callEngine.startActiveVoiceSession(
+                    call = active,
+                    currentUid = currentUserId,
+                    hasMicPermission = hasMicPermission,
+                    speakerEnabled = isSpeakerOn || isVideoCall
+                )
             }
             CallStatus.ENDED, CallStatus.DECLINED, CallStatus.MISSED -> {
                 callEngine.stopAll()
@@ -795,11 +793,15 @@ private fun LocalCameraStreamBox(
                         }
 
                         val baos = ByteArrayOutputStream()
-                        scaled.compress(Bitmap.CompressFormat.JPEG, 46, baos)
+                        scaled.compress(Bitmap.CompressFormat.JPEG, 44, baos)
+                        if (baos.size() >= 38_000) {
+                            baos.reset()
+                            scaled.compress(Bitmap.CompressFormat.JPEG, 30, baos)
+                        }
                         scaled.recycle()
 
                         val bytes = baos.toByteArray()
-                        if (bytes.isNotEmpty() && bytes.size < 45_000) {
+                        if (bytes.isNotEmpty() && bytes.size < 38_000) {
                             val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
                             latestOnFrameEncoded(frameSeq.incrementAndGet(), b64)
                         }

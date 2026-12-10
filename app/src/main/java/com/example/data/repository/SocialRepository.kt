@@ -140,7 +140,7 @@ class SocialRepository(
             .catch { error ->
                 if (error is CancellationException) throw error
                 handleFirestoreError(error, OperationType.LIST, "posts/$postId/comments")
-                throw error
+                emit(emptyList())
             }
 
     suspend fun addPostComment(
@@ -158,7 +158,7 @@ class SocialRepository(
             val uid = requireUserId()
             val payload = mutableMapOf<String, Any?>(
                 "authorUid" to uid,
-                "authorName" to author.displayName.ifBlank { author.username }.take(80),
+                "authorName" to author.displayName.ifBlank { author.username.ifBlank { "Member" } }.take(80),
                 "authorPhotoUrl" to author.photoUrl?.takeIf { it.isNotBlank() },
                 "text" to clean,
                 "parentCommentId" to parentCommentId?.takeIf { it.isNotBlank() }?.take(128),
@@ -168,12 +168,14 @@ class SocialRepository(
                 "updatedAt" to FieldValue.serverTimestamp(),
             ).filterValues { it != null } as Map<String, Any>
             commentRef.set(payload).await()
-            postRef.update(
-                mapOf(
-                    "commentCount" to FieldValue.increment(1),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            runCatching {
+                postRef.update(
+                    mapOf(
+                        "commentCount" to FieldValue.increment(1),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

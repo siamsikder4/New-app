@@ -51,6 +51,7 @@ data class UserProfile(
     val interests: List<String> = emptyList(),
     val galleryPhotos: List<String> = emptyList(),
     val online: Boolean = false,
+    val verified: Boolean = false,
     @ServerTimestamp val lastSeen: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
@@ -144,6 +145,7 @@ data class ChatMessage(
     val replyToSenderName: String? = null,
     val replyToPreview: String? = null,
     val readBy: List<String> = emptyList(),
+    val reactions: Map<String, String> = emptyMap(),
     val edited: Boolean = false,
     val deleted: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -168,6 +170,7 @@ data class UserReport(
 
 enum class StoryMediaType {
     IMAGE,
+    VIDEO,
     TEXT;
 
     companion object {

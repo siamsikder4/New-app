@@ -196,15 +196,16 @@ class StorageRepository {
             return@flow
         }
 
-        // Tier 2: Free Chunked Firestore Storage under conversations/{conversationId}/media/{mediaId}/chunks/{idx}
+        // Tier 2: Free Chunked Firestore Storage under conversations/{id}/media/... or storyMedia/{mediaId}/chunks/...
         val uid = Firebase.auth.currentUser?.uid
         if (uid.isNullOrBlank()) {
             emit(UploadState.Error("Please sign in again before sending media."))
             return@flow
         }
         val conversationId = extractConversationId(storagePath)
-        if (conversationId.isNullOrBlank() || participantUids.isEmpty()) {
-            emit(UploadState.Error("Conversation is not ready for large media upload."))
+        val isStoryMedia = storagePath.trim('/').startsWith("storyMedia")
+        if ((!isStoryMedia && conversationId.isNullOrBlank()) || participantUids.isEmpty()) {
+            emit(UploadState.Error("Media destination is not ready for large upload."))
             return@flow
         }
 
@@ -217,11 +218,17 @@ class StorageRepository {
         }
 
         try {
-            val chunksRef = db.collection("conversations")
-                .document(conversationId)
-                .collection("media")
-                .document(mediaId)
-                .collection("chunks")
+            val chunksRef = if (isStoryMedia) {
+                db.collection("storyMedia")
+                    .document(mediaId)
+                    .collection("chunks")
+            } else {
+                db.collection("conversations")
+                    .document(conversationId!!)
+                    .collection("media")
+                    .document(mediaId)
+                    .collection("chunks")
+            }
 
             for (index in 0 until totalChunks) {
                 val start = index * CHUNK_RAW_BYTES
@@ -229,24 +236,31 @@ class StorageRepository {
                 val slice = rawBytes.copyOfRange(start, end)
                 val chunkB64 = Base64.encodeToString(slice, Base64.NO_WRAP)
 
-                chunksRef.document(index.toString()).set(
-                    mapOf(
-                        "participantUids" to participantUids,
-                        "senderId" to uid,
-                        "chunkIndex" to index,
-                        "totalChunks" to totalChunks,
-                        "data" to chunkB64,
-                        "mimeType" to info.mimeType,
-                        "fileName" to info.name.take(255),
-                        "createdAt" to FieldValue.serverTimestamp(),
-                    )
-                ).await()
+                val chunkPayload = mutableMapOf<String, Any>(
+                    "senderId" to uid,
+                    "chunkIndex" to index,
+                    "totalChunks" to totalChunks,
+                    "data" to chunkB64,
+                    "mimeType" to info.mimeType,
+                    "fileName" to info.name.take(255),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                )
+                if (isStoryMedia) {
+                    chunkPayload["visibleToUids"] = (participantUids + uid).distinct().take(500)
+                } else {
+                    chunkPayload["participantUids"] = participantUids
+                }
+                chunksRef.document(index.toString()).set(chunkPayload).await()
 
                 val progress = ((index + 1).toFloat() / totalChunks.toFloat()).coerceIn(0.05f, 0.98f)
                 emit(UploadState.Progress(fraction = progress, fileName = info.name))
             }
 
-            val mediaRefUri = "$MEDIA_SCHEME_PREFIX$conversationId/media/$mediaId"
+            val mediaRefUri = if (isStoryMedia) {
+                "$STORY_MEDIA_SCHEME_PREFIX$mediaId"
+            } else {
+                "$MEDIA_SCHEME_PREFIX$conversationId/media/$mediaId"
+            }
             emit(UploadState.Progress(fraction = 1f, fileName = info.name))
             emit(
                 UploadState.Success(
@@ -259,8 +273,9 @@ class StorageRepository {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, "conversations/$conversationId/media/$mediaId/chunks")
-            emit(UploadState.Error(e.localizedMessage ?: "Failed to upload media to chat."))
+            val errPath = if (isStoryMedia) "storyMedia/$mediaId/chunks" else "conversations/$conversationId/media/$mediaId/chunks"
+            handleFirestoreError(e, OperationType.CREATE, errPath)
+            emit(UploadState.Error(e.localizedMessage ?: "Failed to upload media."))
         }
     }.flowOn(Dispatchers.IO)
 
@@ -315,6 +330,36 @@ class StorageRepository {
                     val sortedDocs = snap.documents.sortedBy { it.getLong("chunkIndex") ?: 0L }
                     if (sortedDocs.isEmpty()) {
                         return@withContext Result.failure(IllegalStateException("Media chunks not found."))
+                    }
+                    targetFile.outputStream().use { out ->
+                        sortedDocs.forEach { doc ->
+                            val chunkB64 = doc.getString("data").orEmpty()
+                            if (chunkB64.isNotEmpty()) {
+                                out.write(Base64.decode(chunkB64, Base64.DEFAULT))
+                            }
+                        }
+                    }
+                    Result.success(targetFile)
+                }
+
+                mediaUrl.startsWith(STORY_MEDIA_SCHEME_PREFIX) -> {
+                    val uid = Firebase.auth.currentUser?.uid
+                        ?: return@withContext Result.failure(IllegalStateException("Sign in required to load story video."))
+                    val mediaId = mediaUrl.removePrefix(STORY_MEDIA_SCHEME_PREFIX).trim('/')
+                    if (mediaId.isBlank()) {
+                        return@withContext Result.failure(IllegalArgumentException("Malformed story media URI."))
+                    }
+                    val db = getFirestore(context)
+                    val snap = db.collection("storyMedia")
+                        .document(mediaId)
+                        .collection("chunks")
+                        .whereArrayContains("visibleToUids", uid)
+                        .get()
+                        .await()
+
+                    val sortedDocs = snap.documents.sortedBy { it.getLong("chunkIndex") ?: 0L }
+                    if (sortedDocs.isEmpty()) {
+                        return@withContext Result.failure(IllegalStateException("Story video chunks not found."))
                     }
                     targetFile.outputStream().use { out ->
                         sortedDocs.forEach { doc ->
@@ -505,6 +550,7 @@ class StorageRepository {
 
     companion object {
         const val MEDIA_SCHEME_PREFIX = "siamchat-media://conversations/"
+        const val STORY_MEDIA_SCHEME_PREFIX = "siamchat-media://storyMedia/"
         private const val CACHE_FOLDER = "media_cache"
         private const val MAX_INLINE_RAW_BYTES = 420 * 1024
         private const val CHUNK_RAW_BYTES = 420 * 1024

@@ -64,6 +64,8 @@ fun ChatMessageBubbleRow(
     isPlayingAudio: Boolean,
     participantCount: Int,
     fontScaleMultiplier: Float = 1.0f,
+    currentUserId: String = "",
+    onReact: (String) -> Unit = {},
     onReply: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
@@ -166,6 +168,9 @@ fun ChatMessageBubbleRow(
                 onDelete()
             }
         ) {
+            Column(
+                horizontalAlignment = if (isOwnMessage) Alignment.End else Alignment.Start
+            ) {
             Box {
                 Surface(
                     shape = bubbleShape,
@@ -406,6 +411,40 @@ fun ChatMessageBubbleRow(
                 expanded = menuExpanded,
                 onDismissRequest = { menuExpanded = false }
             ) {
+                if (!message.deleted) {
+                    val quickReactions = listOf("❤️", "😂", "😮", "😢", "🙏", "👍")
+                    val myReaction = message.reactions[currentUserId]
+                    Row(
+                        modifier = Modifier
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        quickReactions.forEach { emoji ->
+                            val isSelected = myReaction == emoji
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                                },
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        menuExpanded = false
+                                        onReact(emoji)
+                                    }
+                            ) {
+                                Text(
+                                    text = emoji,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
                 DropdownMenuItem(
                     text = { Text("Reply") },
                     leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Reply, contentDescription = null) },
@@ -468,6 +507,49 @@ fun ChatMessageBubbleRow(
                             onReport()
                         }
                     )
+                }
+            }
+            }
+            if (!message.deleted && message.reactions.isNotEmpty()) {
+                val grouped = message.reactions.values
+                    .filter { it.isNotBlank() }
+                    .groupingBy { it }
+                    .eachCount()
+                    .entries
+                    .sortedByDescending { it.value }
+                if (grouped.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        grouped.forEach { (emoji, count) ->
+                            val reactedByMe = message.reactions[currentUserId] == emoji
+                            Surface(
+                                shape = CircleShape,
+                                color = if (reactedByMe) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                tonalElevation = 1.dp,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { onReact(emoji) }
+                            ) {
+                                Text(
+                                    text = if (count > 1) "$emoji $count" else emoji,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (reactedByMe) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
             }

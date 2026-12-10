@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -108,6 +109,7 @@ import com.example.ui.components.FullScreenImageDialog
 import com.example.ui.components.LoadingScreenState
 import com.example.ui.components.ReportUserDialog
 import com.example.ui.components.UserAvatar
+import com.example.ui.components.VerifiedBadge
 import com.example.ui.theme.OliveAccentDeep
 import com.example.ui.theme.OliveHeaderGreen
 import com.example.ui.theme.WarmButterGold
@@ -727,7 +729,7 @@ private fun HomeHeroStatPill(
 }
 
 @Composable
-private fun FriendConnectionCard(
+fun FriendConnectionCard(
     user: UserProfile,
     isLiked: Boolean,
     isMutualMatch: Boolean,
@@ -736,6 +738,8 @@ private fun FriendConnectionCard(
     onStartChat: () -> Unit,
     onVoiceCall: () -> Unit,
     onVideoCall: () -> Unit,
+    showAdminVerifyAction: Boolean = false,
+    onToggleVerify: () -> Unit = {},
 ) {
     val isOnline = user.isEffectivelyOnline()
     Surface(
@@ -778,6 +782,10 @@ private fun FriendConnectionCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
+                        if (user.verified) {
+                            Spacer(modifier = Modifier.width(5.dp))
+                            VerifiedBadge(size = 16.dp)
+                        }
                         if (isMutualMatch) {
                             Spacer(modifier = Modifier.width(6.dp))
                             Surface(
@@ -806,6 +814,26 @@ private fun FriendConnectionCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+                if (showAdminVerifyAction) {
+                    IconButton(
+                        onClick = onToggleVerify,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .background(
+                                if (user.verified) Color(0xFF1D9BF0).copy(alpha = 0.18f)
+                                else MaterialTheme.colorScheme.surfaceVariant
+                            )
+                            .testTag("admin_verify_user_${user.uid}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Verified,
+                            contentDescription = if (user.verified) "Remove Blue Badge" else "Grant Blue Badge",
+                            tint = if (user.verified) Color(0xFF1D9BF0) else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
                 }
                 IconButton(
                     onClick = onToggleLike,
@@ -1290,11 +1318,19 @@ fun GroupInfoScreen(
                             )
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = profile?.displayName ?: "Member",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = profile?.displayName ?: "Member",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    if (profile?.verified == true) {
+                                        VerifiedBadge(size = 14.dp)
+                                    }
+                                }
                                 Text(
                                     text = buildString {
                                         append("@${profile?.username ?: uid.take(8)}")
@@ -1494,14 +1530,23 @@ fun UserProfileViewScreen(
                     isOnline = userOnline
                 )
                 Spacer(modifier = Modifier.height(16.dp))
-                Text(
-                    text = buildString {
-                        append(user.displayName)
-                        if (user.age != null && user.age in 18..120) append(", ${user.age}")
-                    },
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = buildString {
+                            append(user.displayName)
+                            if (user.age != null && user.age in 18..120) append(", ${user.age}")
+                        },
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (user.verified) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        VerifiedBadge(size = 22.dp)
+                    }
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1648,6 +1693,30 @@ fun UserProfileViewScreen(
                     }
                 }
                 Spacer(modifier = Modifier.height(12.dp))
+                if (mainViewModel.isCurrentUserSuperAdmin) {
+                    Button(
+                        onClick = { mainViewModel.toggleUserVerified(user) },
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (user.verified) MaterialTheme.colorScheme.surfaceVariant else Color(0xFF1D9BF0),
+                            contentColor = if (user.verified) MaterialTheme.colorScheme.onSurface else Color.White
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp)
+                            .testTag("admin_profile_verify_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Verified,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            if (user.verified) "Remove Blue Verified Badge" else "Grant Blue Verified Badge"
+                        )
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)

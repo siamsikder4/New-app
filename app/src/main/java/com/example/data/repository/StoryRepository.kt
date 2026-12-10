@@ -58,6 +58,33 @@ class StoryRepository(
         mediaUrl: String,
         caption: String,
         friendUids: List<String> = emptyList(),
+    ): Result<String> = publishMediaStory(
+        author = author,
+        mediaType = StoryMediaType.IMAGE,
+        mediaUrl = mediaUrl,
+        caption = caption,
+        friendUids = friendUids,
+    )
+
+    suspend fun publishVideoStory(
+        author: UserProfile,
+        mediaUrl: String,
+        caption: String,
+        friendUids: List<String> = emptyList(),
+    ): Result<String> = publishMediaStory(
+        author = author,
+        mediaType = StoryMediaType.VIDEO,
+        mediaUrl = mediaUrl,
+        caption = caption,
+        friendUids = friendUids,
+    )
+
+    private suspend fun publishMediaStory(
+        author: UserProfile,
+        mediaType: StoryMediaType,
+        mediaUrl: String,
+        caption: String,
+        friendUids: List<String> = emptyList(),
     ): Result<String> {
         val docRef = db.collection("stories").document()
         return try {
@@ -69,7 +96,7 @@ class StoryRepository(
                 "authorName" to author.displayName.ifBlank { author.username.ifBlank { "User" } }.take(80),
                 "authorUsername" to author.username.ifBlank { "user" }.take(24),
                 "authorPhotoUrl" to author.photoUrl?.takeIf { it.isNotBlank() },
-                "mediaType" to StoryMediaType.IMAGE.name,
+                "mediaType" to mediaType.name,
                 "mediaUrl" to mediaUrl,
                 "caption" to caption.trim().take(300),
                 "gradientIndex" to 0,

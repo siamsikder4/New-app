@@ -103,6 +103,7 @@ import com.example.data.repository.UploadState
 import com.example.ui.components.AnimatedChatImage
 import com.example.ui.components.FullScreenImageDialog
 import com.example.ui.components.UserAvatar
+import com.example.ui.components.VerifiedBadge
 import com.example.ui.theme.OliveAccentDeep
 import com.example.ui.theme.OliveHeaderGreen
 import com.example.ui.theme.WarmButterGold
@@ -267,13 +268,23 @@ fun ProfileDashboardScreen(
                                 style = MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.Bold
                             )
-                            if (completion >= 80) {
+                            if (currentUser.verified) {
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Icon(
-                                    imageVector = Icons.Rounded.CheckCircle,
-                                    contentDescription = "Verified profile",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
+                                VerifiedBadge(size = 20.dp)
+                            }
+                        }
+                        if (viewModel.isCurrentUserSuperAdmin) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Surface(
+                                shape = CircleShape,
+                                color = Color(0xFF1D9BF0).copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = "Admin • Can verify users",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF1D9BF0),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                                 )
                             }
                         }

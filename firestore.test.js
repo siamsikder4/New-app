@@ -759,5 +759,253 @@ test("Profile Likes enforce deterministic IDs and participant isolation", async 
   await assertSucceeds(aliceDb.collection("likes").doc(likeId).delete());
 });
 
+test("Blue Verified Badge is strictly controlled by qr.siamsikder@gmail.com", async () => {
+  const ADMIN_UID = "admin_siam_001";
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: "qr.siamsikder@gmail.com" }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com" }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com" }).firestore();
+  const t1 = pastDate(10000);
+
+  // Alice cannot self-verify during profile creation
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      username: "alice_dev",
+      usernameLower: "alice_dev",
+      displayName: "Alice Dev",
+      online: true,
+      verified: true,
+      createdAt: t1,
+      updatedAt: t1,
+    })
+  );
+
+  // Alice creates a normal unverified profile
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      username: "alice_dev",
+      usernameLower: "alice_dev",
+      displayName: "Alice Dev",
+      online: true,
+      verified: false,
+      createdAt: t1,
+      updatedAt: t1,
+    })
+  );
+
+  // Neither Alice nor Bob can grant Alice verified = true
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      verified: true,
+      updatedAt: pastDate(5000),
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).update({
+      verified: true,
+      updatedAt: pastDate(5000),
+    })
+  );
+
+  // Super admin qr.siamsikder@gmail.com can self-verify on create and verify/unverify Alice
+  await assertSucceeds(
+    adminDb.collection("users").doc(ADMIN_UID).set({
+      uid: ADMIN_UID,
+      username: "siamsikder",
+      usernameLower: "siamsikder",
+      displayName: "Siam Sikder",
+      online: true,
+      verified: true,
+      createdAt: t1,
+      updatedAt: t1,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_UID).update({
+      verified: true,
+      updatedAt: pastDate(4000),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_UID).update({
+      verified: false,
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // Super admin cannot alter Alice's displayName while verifying
+  await assertFails(
+    adminDb.collection("users").doc(ALICE_UID).update({
+      displayName: "Renamed By Admin",
+      verified: true,
+      updatedAt: pastDate(2000),
+    })
+  );
+});
+
+test("Chat message reactions allow participants to react without altering message text", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const dmId = `dm_${ALICE_UID}_${BOB_UID}`;
+  const t1 = pastDate(10000);
+  const t2 = pastDate(5000);
+
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc(dmId).set({
+      type: "DIRECT",
+      title: "",
+      createdBy: ALICE_UID,
+      participantUids: [ALICE_UID, BOB_UID],
+      adminUids: [ALICE_UID],
+      lastMessageText: "",
+      lastMessageType: "TEXT",
+      lastMessageSenderId: "",
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+      createdAt: t1,
+      updatedAt: t1,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc(dmId).collection("messages").doc("msg_react_1").set({
+      participantUids: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      type: "TEXT",
+      text: "Hello!",
+      readBy: [ALICE_UID],
+      reactions: {},
+      edited: false,
+      deleted: false,
+      createdAt: t2,
+      updatedAt: t2,
+    })
+  );
+
+  // Bob adds reaction to Alice's message
+  await assertSucceeds(
+    bobDb.collection("conversations").doc(dmId).collection("messages").doc("msg_react_1").update({
+      reactions: { [BOB_UID]: "❤️" },
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // Bob cannot modify message text while reacting
+  await assertFails(
+    bobDb.collection("conversations").doc(dmId).collection("messages").doc("msg_react_1").update({
+      reactions: { [BOB_UID]: "😂" },
+      text: "Tampered",
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Non-participant Charlie cannot react
+  await assertFails(
+    charlieDb.collection("conversations").doc(dmId).collection("messages").doc("msg_react_1").update({
+      reactions: { [CHARLIE_UID]: "👍" },
+      updatedAt: pastDate(1000),
+    })
+  );
+});
+
+test("Story VIDEO media and storyMedia chunks enforce friend-only visibility and ring-buffer audio updates work", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const t1 = pastDate(8000);
+  const expires = new Date(Date.now() + 24 * 60 * 60 * 1000);
+
+  // Story video chunk upload
+  await assertSucceeds(
+    aliceDb.collection("storyMedia").doc("story_vid_1").collection("chunks").doc("0").set({
+      visibleToUids: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      chunkIndex: 0,
+      totalChunks: 1,
+      data: "AAAA",
+      mimeType: "video/mp4",
+      fileName: "story.mp4",
+      createdAt: t1,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("stories").doc("story_vid_doc_1").set({
+      authorUid: ALICE_UID,
+      authorName: "Alice",
+      authorUsername: "alice_dev",
+      mediaType: "VIDEO",
+      mediaUrl: "siamchat-media://storyMedia/story_vid_1",
+      caption: "Fun video clip",
+      gradientIndex: 1,
+      viewerUids: [],
+      visibleToUids: [ALICE_UID, BOB_UID],
+      createdAt: t1,
+      expiresAt: expires,
+    })
+  );
+
+  // Bob (friend) can read story media chunk; Charlie (stranger) cannot
+  await assertSucceeds(
+    bobDb.collection("storyMedia").doc("story_vid_1").collection("chunks")
+      .where("visibleToUids", "array-contains", BOB_UID)
+      .get()
+  );
+  await assertFails(
+    charlieDb.collection("storyMedia").doc("story_vid_1").collection("chunks").doc("0").get()
+  );
+
+  // Ring-buffer call audio frame overwrite (create + update)
+  const callId = "call_ring_buf_1";
+  await assertSucceeds(
+    aliceDb.collection("calls").doc(callId).set({
+      conversationId: `dm_${ALICE_UID}_${BOB_UID}`,
+      callerId: ALICE_UID,
+      callerName: "Alice",
+      calleeId: BOB_UID,
+      calleeName: "Bob",
+      participantUids: [ALICE_UID, BOB_UID],
+      callType: "VOICE",
+      status: "ACTIVE",
+      callerMuted: false,
+      calleeMuted: false,
+      createdAt: t1,
+      updatedAt: t1,
+    })
+  );
+  const frameRef = aliceDb.collection("calls").doc(callId).collection("frames").doc(`${ALICE_UID}_0`);
+  await assertSucceeds(
+    frameRef.set({
+      participantUids: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      seq: 0,
+      data: "AAAA",
+      createdAt: pastDate(4000),
+    })
+  );
+  // Overwrite slot 0 at seq 24
+  await assertSucceeds(
+    frameRef.set({
+      participantUids: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      seq: 24,
+      data: "BBBB",
+      createdAt: pastDate(2000),
+    })
+  );
+  // Bob cannot overwrite Alice's frame slot
+  await assertFails(
+    bobDb.collection("calls").doc(callId).collection("frames").doc(`${ALICE_UID}_0`).set({
+      participantUids: [ALICE_UID, BOB_UID],
+      senderId: BOB_UID,
+      seq: 25,
+      data: "CCCC",
+      createdAt: pastDate(1000),
+    })
+  );
+});
+
 
 

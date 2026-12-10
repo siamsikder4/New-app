@@ -477,8 +477,7 @@ private fun AuthenticatedShongiApp(
                 }
 
                 val isTopLevelTab = currentDestination?.let { dest ->
-                    dest.hasRoute<PeopleDiscoverRoute>() ||
-                        dest.hasRoute<FeedTabRoute>() ||
+                    dest.hasRoute<FeedTabRoute>() ||
                         dest.hasRoute<LikesTabRoute>() ||
                         dest.hasRoute<ChatsHomeRoute>() ||
                         dest.hasRoute<ProfileTabRoute>()
@@ -506,24 +505,11 @@ private fun AuthenticatedShongiApp(
                                         selectedTextColor = MaterialTheme.colorScheme.primary,
                                         indicatorColor = MaterialTheme.colorScheme.primaryContainer
                                     )
-                                    val isHome = currentDestination?.hasRoute<PeopleDiscoverRoute>() == true
                                     val isFeed = currentDestination?.hasRoute<FeedTabRoute>() == true
                                     val isLikes = currentDestination?.hasRoute<LikesTabRoute>() == true
                                     val isChats = currentDestination?.hasRoute<ChatsHomeRoute>() == true
                                     val isProfile = currentDestination?.hasRoute<ProfileTabRoute>() == true
 
-                                    NavigationBarItem(
-                                        selected = isHome,
-                                        onClick = { navigateTopTab(PeopleDiscoverRoute) },
-                                        colors = navColors,
-                                        icon = {
-                                            Icon(
-                                                if (isHome) Icons.Rounded.Home else Icons.Outlined.Home,
-                                                contentDescription = "Home"
-                                            )
-                                        },
-                                        label = { Text("Home") }
-                                    )
                                     NavigationBarItem(
                                         selected = isFeed,
                                         onClick = { navigateTopTab(FeedTabRoute) },
@@ -595,12 +581,6 @@ private fun AuthenticatedShongiApp(
                                 NavigationRail(
                                     containerColor = MaterialTheme.colorScheme.surface
                                 ) {
-                                    NavigationRailItem(
-                                        selected = currentDestination?.hasRoute<PeopleDiscoverRoute>() == true,
-                                        onClick = { navigateTopTab(PeopleDiscoverRoute) },
-                                        icon = { Icon(Icons.Rounded.Home, contentDescription = "Home") },
-                                        label = { Text("Home") }
-                                    )
                                     NavigationRailItem(
                                         selected = currentDestination?.hasRoute<FeedTabRoute>() == true,
                                         onClick = { navigateTopTab(FeedTabRoute) },
@@ -676,7 +656,13 @@ private fun AuthenticatedShongiApp(
                                         },
                                         onOpenConversation = { cid ->
                                             navController.navigate(ChatDetailRoute(cid))
-                                        }
+                                        },
+                                        onStartCall = { peer, callType ->
+                                            mainViewModel.startCallFromProfile(peer, callType) { newCallId ->
+                                                activeCallId = newCallId
+                                            }
+                                        },
+                                        onCreateGroup = { navController.navigate(CreateGroupRoute) }
                                     )
                                 }
 
@@ -690,11 +676,12 @@ private fun AuthenticatedShongiApp(
                                         onOpenUserProfile = { uid ->
                                             navController.navigate(UserProfileViewRoute(uid))
                                         },
-                                        onStartVoiceCall = { peer ->
-                                            mainViewModel.startCallFromProfile(peer, CallType.VOICE) { newCallId ->
+                                        onStartCall = { peer, callType ->
+                                            mainViewModel.startCallFromProfile(peer, callType) { newCallId ->
                                                 activeCallId = newCallId
                                             }
-                                        }
+                                        },
+                                        onCreateGroup = { navController.navigate(CreateGroupRoute) }
                                     )
                                 }
 
@@ -705,7 +692,7 @@ private fun AuthenticatedShongiApp(
                                         onOpenConversation = { cid ->
                                             navController.navigate(ChatDetailRoute(cid))
                                         },
-                                        onOpenDiscover = { navigateTopTab(PeopleDiscoverRoute) },
+                                        onOpenDiscover = { navigateTopTab(FeedTabRoute) },
                                         onCreateGroup = { navController.navigate(CreateGroupRoute) },
                                         onOpenProfile = { navigateTopTab(ProfileTabRoute) }
                                     )
@@ -781,7 +768,8 @@ private fun AuthenticatedShongiApp(
                                                     storageRepository = StorageRepository(),
                                                     conversationId = route.conversationId,
                                                     currentUserId = currentUserId,
-                                                    preferencesRepository = ThemePreferencesRepository(app.applicationContext)
+                                                    preferencesRepository = ThemePreferencesRepository(app.applicationContext),
+                                                    appContext = app.applicationContext
                                                 )
                                             }
                                         }
@@ -890,10 +878,10 @@ private fun AuthenticatedShongiApp(
                         if (ringingIncoming != null) {
                             ringEngine.startIncomingRingtone()
                         } else {
-                            ringEngine.stopAll()
+                            ringEngine.stopTones()
                         }
                         onDispose {
-                            ringEngine.stopAll()
+                            ringEngine.stopTones()
                         }
                     }
 
@@ -901,7 +889,7 @@ private fun AuthenticatedShongiApp(
                         IncomingCallBannerOverlay(
                             incomingCall = ringingIncoming,
                             onAccept = { call ->
-                                ringEngine.stopAll()
+                                ringEngine.stopTones()
                                 mainViewModel.acceptIncomingCall(call.id) {
                                     activeCallId = call.id
                                 }

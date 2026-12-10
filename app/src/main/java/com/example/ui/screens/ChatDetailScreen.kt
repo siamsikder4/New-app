@@ -109,6 +109,7 @@ import com.example.ui.components.LoadingScreenState
 import com.example.ui.components.ReportUserDialog
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VaporizeContainer
+import com.example.ui.components.VerifiedBadge
 import com.example.ui.components.VideoPlayerDialog
 import com.example.ui.viewmodel.ChatDetailViewModel
 import kotlinx.coroutines.delay
@@ -286,13 +287,22 @@ fun ChatDetailScreen(
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = headerTitle,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text(
+                                    text = headerTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (!isGroup && peerProfile?.verified == true) {
+                                    VerifiedBadge(size = 16.dp)
+                                }
+                            }
                             if (headerSubtitle.isNotBlank()) {
                                 Text(
                                     text = headerSubtitle,
@@ -543,6 +553,8 @@ fun ChatDetailScreen(
                                             isPlayingAudio = playingMessageId == msg.id,
                                             participantCount = conv?.participantUids?.size ?: 2,
                                             fontScaleMultiplier = appPreferences.messageFontScale.multiplier,
+                                            currentUserId = currentUser.uid,
+                                            onReact = { emoji -> viewModel.toggleMessageReaction(msg, emoji) },
                                             onReply = { viewModel.setReplyingTo(msg) },
                                             onEdit = { viewModel.setEditingMessage(msg) },
                                             onDelete = { viewModel.deleteMessage(msg.id) },

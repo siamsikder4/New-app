@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -715,4 +716,17 @@ object ChatDateFormatter {
     }
 
     private const val DAY_MILLIS = 24L * 60L * 60L * 1000L
+}
+
+@Composable
+fun VerifiedBadge(
+    size: androidx.compose.ui.unit.Dp = 16.dp,
+    modifier: Modifier = Modifier,
+) {
+    Icon(
+        imageVector = Icons.Rounded.Verified,
+        contentDescription = "Verified account",
+        tint = Color(0xFF1D9BF0),
+        modifier = modifier.size(size)
+    )
 }

@@ -219,6 +219,9 @@ object ShongiRealtimeCoordinator {
                                 isGroup = isGroup,
                                 prefs = appPrefs,
                             )
+                            if (appPrefs.notificationSoundEnabled && MessageNotificationTracker.isAppForeground()) {
+                                com.example.media.ShongiSoundPlayer.playMessageChime(appContext)
+                            }
                         }
                     }
             }

@@ -200,7 +200,7 @@ class CallRepository(
         encodedBase64: String,
     ) {
         val uid = auth.currentUser?.uid ?: return
-        val frameId = "${uid}_$seq"
+        val frameId = "${uid}_${seq % 24}"
         val frameRef = db.collection("calls").document(call.id)
             .collection("frames").document(frameId)
         try {
@@ -226,7 +226,10 @@ class CallRepository(
             .map { snapshot ->
                 snapshot.toObjects(CallAudioFrame::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     .filter { it.senderId != currentUid }
-                    .sortedBy { it.seq }
+                    .sortedWith(
+                        compareBy<CallAudioFrame> { it.seq }
+                            .thenBy { it.createdAt?.toDate()?.time ?: 0L }
+                    )
             }
             .catch { error ->
                 if (error is CancellationException) throw error

@@ -69,9 +69,53 @@ class AuthRepository(
 
     fun currentUser(): FirebaseUser? = auth.currentUser
 
+    fun isSuperAdmin(): Boolean =
+        auth.currentUser?.email.equals(SUPER_ADMIN_EMAIL, ignoreCase = true)
+
     private fun requireUserId(): String =
         auth.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+
+    suspend fun ensureSuperAdminVerified() {
+        val uid = auth.currentUser?.uid ?: return
+        if (!isSuperAdmin()) return
+        try {
+            val userDocRef = db.collection("users").document(uid)
+            val snap = userDocRef.get().await()
+            if (snap.exists() && snap.getBoolean("verified") != true) {
+                userDocRef.update(
+                    mapOf(
+                        "verified" to true,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Auto-verify super admin skipped: ${e.message}")
+        }
+    }
+
+    suspend fun setUserVerified(targetUid: String, verified: Boolean): Result<Unit> {
+        if (!isSuperAdmin()) {
+            return Result.failure(SecurityException("Only the app admin can manage verification badges."))
+        }
+        return try {
+            db.collection("users").document(targetUid).update(
+                mapOf(
+                    "verified" to verified,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/$targetUid")
+            Result.failure(e)
+        }
+    }
 
     fun observeUserProfile(uid: String): Flow<UserProfile?> =
         db.collection("users").document(uid)
@@ -201,6 +245,7 @@ class AuthRepository(
                 if (validAge != null) createPayload["age"] = validAge
                 if (cleanInterests != null) createPayload["interests"] = cleanInterests
                 if (cleanGallery != null) createPayload["galleryPhotos"] = cleanGallery
+                if (isSuperAdmin()) createPayload["verified"] = true
                 userDocRef.set(createPayload).await()
             } else {
                 val updatePayload = mutableMapOf<String, Any>(
@@ -217,6 +262,7 @@ class AuthRepository(
                 if (validAge != null) updatePayload["age"] = validAge
                 if (cleanInterests != null) updatePayload["interests"] = cleanInterests
                 if (cleanGallery != null) updatePayload["galleryPhotos"] = cleanGallery
+                if (isSuperAdmin()) updatePayload["verified"] = true
                 userDocRef.update(updatePayload).await()
             }
 
@@ -397,6 +443,7 @@ class AuthRepository(
 
     companion object {
         private const val TAG = "AuthRepository"
+        const val SUPER_ADMIN_EMAIL = "qr.siamsikder@gmail.com"
         val USERNAME_REGEX = Regex("^[a-z0-9_]{3,24}$")
 
         fun normalizeUsername(raw: String): String =
