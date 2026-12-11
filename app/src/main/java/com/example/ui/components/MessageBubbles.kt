@@ -142,6 +142,11 @@ fun ChatMessageBubbleRow(
     onToggleAudio: () -> Unit,
     onSeekAudio: (Float) -> Unit = {},
     onCycleAudioSpeed: () -> Unit = {},
+    ownBubbleColor: Color? = null,
+    ownBubbleTextColor: Color? = null,
+    peerBubbleColor: Color? = null,
+    peerBubbleTextColor: Color? = null,
+    themeAccentColor: Color? = null,
     modifier: Modifier = Modifier,
 ) {
     if (message.messageType == MessageType.SYSTEM) {
@@ -212,20 +217,24 @@ fun ChatMessageBubbleRow(
         RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 6.dp, bottomEnd = 20.dp)
     }
 
+    val baseOwnColor = ownBubbleColor ?: MaterialTheme.colorScheme.primary
+    val basePeerColor = peerBubbleColor ?: MaterialTheme.colorScheme.surface
+    val resolvedAccent = themeAccentColor ?: MaterialTheme.colorScheme.primary
+
     val bubbleColor = when {
-        isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = if (isOwnMessage) 0.85f else 0.16f)
-        isOwnMessage -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.surface
+        isSelected -> resolvedAccent.copy(alpha = if (isOwnMessage) 0.85f else 0.16f)
+        isOwnMessage -> baseOwnColor
+        else -> basePeerColor
     }
     val textColor = if (isOwnMessage) {
-        MaterialTheme.colorScheme.onPrimary
+        ownBubbleTextColor ?: MaterialTheme.colorScheme.onPrimary
     } else {
-        MaterialTheme.colorScheme.onSurface
+        peerBubbleTextColor ?: MaterialTheme.colorScheme.onSurface
     }
     val secondaryTextColor = if (isOwnMessage) {
-        MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.78f)
+        textColor.copy(alpha = 0.78f)
     } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
+        textColor.copy(alpha = 0.68f)
     }
 
     val highlightRingColor by animateColorAsState(
@@ -460,7 +469,7 @@ fun ChatMessageBubbleRow(
                                                     text = message.senderName,
                                                     style = MaterialTheme.typography.labelMedium,
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = MaterialTheme.colorScheme.primary,
+                                                    color = resolvedAccent,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                     modifier = Modifier.padding(bottom = 3.dp)
@@ -528,7 +537,7 @@ fun ChatMessageBubbleRow(
                                                             text = message.replyToSenderName ?: "Reply",
                                                             style = MaterialTheme.typography.labelSmall,
                                                             fontWeight = FontWeight.Bold,
-                                                            color = if (isOwnMessage) Color.White else MaterialTheme.colorScheme.primary
+                                                            color = if (isOwnMessage) textColor else resolvedAccent
                                                         )
                                                         Text(
                                                             text = message.replyToPreview.orEmpty(),

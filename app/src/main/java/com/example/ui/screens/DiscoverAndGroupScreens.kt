@@ -1527,7 +1527,8 @@ fun UserProfileViewScreen(
                     photoUrl = user.photoUrl,
                     displayName = user.displayName,
                     size = 104.dp,
-                    isOnline = userOnline
+                    isOnline = userOnline,
+                    animateOnlinePulse = true
                 )
                 Spacer(modifier = Modifier.height(16.dp))
                 Row(

@@ -168,6 +168,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        configureMaxRefreshRate()
         MessageNotificationTracker.cancelLegacySyncNotification(applicationContext)
         runCatching { SiamChatMessagingService.createNotificationChannels(applicationContext) }
         deepLinkConversationId = intent?.getStringExtra(SiamChatMessagingService.EXTRA_CONVERSATION_ID)
@@ -245,6 +246,30 @@ class MainActivity : ComponentActivity() {
         val callId = intent.getStringExtra(SiamChatMessagingService.EXTRA_CALL_ID)
         if (!callId.isNullOrBlank()) {
             deepLinkCallId = callId
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun configureMaxRefreshRate() {
+        runCatching {
+            val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display ?: windowManager.defaultDisplay
+            } else {
+                windowManager.defaultDisplay
+            } ?: return
+            val currentMode = activeDisplay.mode
+            val bestMode = activeDisplay.supportedModes
+                .filter {
+                    it.physicalWidth == currentMode.physicalWidth &&
+                        it.physicalHeight == currentMode.physicalHeight
+                }
+                .maxByOrNull { it.refreshRate }
+                ?: activeDisplay.supportedModes.maxByOrNull { it.refreshRate }
+            if (bestMode != null && bestMode.modeId != currentMode.modeId) {
+                window.attributes = window.attributes.apply {
+                    preferredDisplayModeId = bestMode.modeId
+                }
+            }
         }
     }
 }
@@ -851,8 +876,14 @@ private fun AuthenticatedShongiApp(
                                     ChatDetailScreen(
                                         viewModel = detailViewModel,
                                         currentUser = profile,
+                                        conversationId = route.conversationId,
                                         appPreferences = appPrefs,
                                         peerProfiles = peerProfiles,
+                                        onSelectChatTheme = { theme ->
+                                            scope.launch {
+                                                preferencesRepository.setConversationChatTheme(route.conversationId, theme)
+                                            }
+                                        },
                                         onBack = { navController.popBackStack() },
                                         onOpenGroupInfo = { cid -> navController.navigate(GroupInfoRoute(cid)) },
                                         onOpenUserProfile = { uid -> navController.navigate(UserProfileViewRoute(uid)) },

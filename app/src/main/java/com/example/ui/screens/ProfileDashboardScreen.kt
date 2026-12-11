@@ -45,19 +45,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AlternateEmail
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -86,6 +87,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -104,9 +106,9 @@ import com.example.ui.components.AnimatedChatImage
 import com.example.ui.components.FullScreenImageDialog
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedBadge
-import com.example.ui.components.bouncyPress
 import com.example.ui.theme.OliveAccentDeep
 import com.example.ui.theme.OliveHeaderGreen
+import com.example.ui.theme.PlayfairDisplayFamily
 import com.example.ui.theme.WarmButterGold
 import com.example.ui.theme.WarmSandCard
 import com.example.ui.viewmodel.MainViewModel
@@ -172,182 +174,254 @@ fun ProfileDashboardScreen(
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Header
+                // Editorial Header
                 item {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            text = "Profile",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        IconButton(
-                            onClick = onOpenSettings,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
-                                .testTag("profile_settings_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Settings,
-                                contentDescription = "Open Settings",
-                                tint = MaterialTheme.colorScheme.onSurface
+                        Column {
+                            Text(
+                                text = "Profile",
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontFamily = PlayfairDisplayFamily,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground
                             )
+                            Text(
+                                text = "Your SHONGI identity & moments",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = WarmSandCard,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+                        ) {
+                            IconButton(
+                                onClick = onOpenSettings,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("profile_settings_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Settings,
+                                    contentDescription = "Open Settings",
+                                    tint = OliveAccentDeep
+                                )
+                            }
                         }
                     }
                 }
 
-                // Centered Avatar with Completion Ring
+                // Editorial Olive-Cream Hero Identity Card
                 item {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                    Surface(
+                        shape = RoundedCornerShape(28.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                        tonalElevation = 2.dp,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Box(
-                            modifier = Modifier.size(126.dp),
-                            contentAlignment = Alignment.Center
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            val ringTrackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                            val ringActiveColor = MaterialTheme.colorScheme.primary
-                            Canvas(modifier = Modifier.fillMaxSize()) {
-                                val stroke = 4.dp.toPx()
-                                drawArc(
-                                    color = ringTrackColor,
-                                    startAngle = 0f,
-                                    sweepAngle = 360f,
-                                    useCenter = false,
-                                    style = Stroke(width = stroke, cap = StrokeCap.Round)
-                                )
-                                drawArc(
-                                    color = ringActiveColor,
-                                    startAngle = -90f,
-                                    sweepAngle = 360f * animatedProgress,
-                                    useCenter = false,
-                                    style = Stroke(width = stroke, cap = StrokeCap.Round)
-                                )
-                            }
-                            UserAvatar(
-                                photoUrl = currentUser.photoUrl,
-                                displayName = currentUser.displayName,
-                                size = 108.dp
-                            )
-                            Surface(
-                                shape = CircleShape,
-                                color = WarmSandCard,
-                                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.surface),
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
+                            // Top Olive Banner + Floating Avatar Ring
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.TopCenter
                             ) {
-                                Text(
-                                    text = "$completion%",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = OliveAccentDeep,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(84.dp)
+                                        .background(
+                                            Brush.linearGradient(
+                                                colors = listOf(
+                                                    OliveHeaderGreen,
+                                                    Color(0xFF5D7246),
+                                                    OliveAccentDeep
+                                                )
+                                            )
+                                        )
+                                ) {
+                                    if (viewModel.isCurrentUserSuperAdmin) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = Color.White.copy(alpha = 0.92f),
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(12.dp)
+                                        ) {
+                                            Text(
+                                                text = "Admin • Verified",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFF1D9BF0),
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
 
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            val titleLine = buildString {
-                                append(currentUser.displayName)
-                                if (currentUser.age != null && currentUser.age in 18..120) {
-                                    append(", ${currentUser.age}")
+                                Box(
+                                    modifier = Modifier
+                                        .padding(top = 24.dp)
+                                        .size(122.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.surface),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    val ringTrackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                    val ringActiveColor = OliveHeaderGreen
+                                    Canvas(modifier = Modifier.fillMaxSize().padding(3.dp)) {
+                                        val stroke = 4.dp.toPx()
+                                        drawArc(
+                                            color = ringTrackColor,
+                                            startAngle = 0f,
+                                            sweepAngle = 360f,
+                                            useCenter = false,
+                                            style = Stroke(width = stroke, cap = StrokeCap.Round)
+                                        )
+                                        drawArc(
+                                            color = ringActiveColor,
+                                            startAngle = -90f,
+                                            sweepAngle = 360f * animatedProgress,
+                                            useCenter = false,
+                                            style = Stroke(width = stroke, cap = StrokeCap.Round)
+                                        )
+                                    }
+                                    UserAvatar(
+                                        photoUrl = currentUser.photoUrl,
+                                        displayName = currentUser.displayName,
+                                        size = 102.dp,
+                                        isOnline = currentUser.isEffectivelyOnline(),
+                                        animateOnlinePulse = true
+                                    )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = WarmButterGold,
+                                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.surface),
+                                        modifier = Modifier.align(Alignment.BottomCenter)
+                                    ) {
+                                        Text(
+                                            text = "$completion%",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = OliveAccentDeep,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp)
+                                        )
+                                    }
                                 }
                             }
-                            Text(
-                                text = titleLine,
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            if (currentUser.verified) {
-                                Spacer(modifier = Modifier.width(6.dp))
-                                VerifiedBadge(size = 20.dp)
-                            }
-                        }
-                        if (viewModel.isCurrentUserSuperAdmin) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Surface(
-                                shape = CircleShape,
-                                color = Color(0xFF1D9BF0).copy(alpha = 0.14f)
-                            ) {
-                                Text(
-                                    text = "Admin • Can verify users",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFF1D9BF0),
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
 
-                        Text(
-                            text = buildString {
-                                append("@${currentUser.username}")
-                                if (currentUser.city.isNotBlank()) append(" • ${currentUser.city}")
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Surface(
-                                shape = CircleShape,
-                                color = WarmSandCard,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            Column(
                                 modifier = Modifier
-                                    .bouncyPress()
-                                    .clip(CircleShape)
-                                    .clickable { onOpenEditProfile(0) }
-                                    .testTag("profile_edit_pill_button")
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp)
+                                    .padding(top = 10.dp, bottom = 18.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.Center
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Edit,
-                                        contentDescription = null,
-                                        tint = OliveAccentDeep,
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                    val titleLine = buildString {
+                                        append(currentUser.displayName.ifBlank { "SHONGI Member" })
+                                        if (currentUser.age != null && currentUser.age in 18..120) {
+                                            append(", ${currentUser.age}")
+                                        }
+                                    }
                                     Text(
-                                        text = "Edit Profile",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = OliveAccentDeep
+                                        text = titleLine,
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        fontWeight = FontWeight.Bold
                                     )
+                                    if (currentUser.verified) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        VerifiedBadge(size = 20.dp)
+                                    }
                                 }
-                            }
 
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier
-                                    .bouncyPress()
-                                    .clip(CircleShape)
-                                    .clickable { onOpenEditProfile(1) }
-                            ) {
+                                Spacer(modifier = Modifier.height(3.dp))
                                 Text(
-                                    text = "Media (${currentUser.galleryPhotos.size}/6)",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                    text = buildString {
+                                        append("@${currentUser.username}")
+                                        if (currentUser.city.isNotBlank()) append(" • ${currentUser.city}")
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+
+                                Spacer(modifier = Modifier.height(14.dp))
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = OliveHeaderGreen,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .clickable { onOpenEditProfile(0) }
+                                            .testTag("profile_edit_pill_button")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Edit,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "Edit Profile",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
+
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = WarmSandCard,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .clickable { onOpenEditProfile(1) }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PhotoLibrary,
+                                                contentDescription = null,
+                                                tint = OliveAccentDeep,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "Media (${currentUser.galleryPhotos.size}/6)",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = OliveAccentDeep
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -357,12 +431,12 @@ fun ProfileDashboardScreen(
                 if (completion < 100) {
                     item {
                         Surface(
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(20.dp),
                             color = WarmSandCard,
+                            border = BorderStroke(1.dp, WarmButterGold.copy(alpha = 0.7f)),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .bouncyPress()
-                                .clip(RoundedCornerShape(18.dp))
+                                .clip(RoundedCornerShape(20.dp))
                                 .clickable { onOpenEditProfile(0) }
                         ) {
                             Row(
@@ -372,7 +446,7 @@ fun ProfileDashboardScreen(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(38.dp)
+                                        .size(40.dp)
                                         .clip(CircleShape)
                                         .background(Color.White),
                                     contentAlignment = Alignment.Center
@@ -380,7 +454,7 @@ fun ProfileDashboardScreen(
                                     Text(
                                         text = "$completion%",
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.ExtraBold,
                                         color = OliveAccentDeep
                                     )
                                 }
@@ -397,12 +471,18 @@ fun ProfileDashboardScreen(
                                         color = OliveAccentDeep.copy(alpha = 0.8f)
                                     )
                                 }
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = OliveAccentDeep,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
                     }
                 }
 
-                // Olive Activity Card (100% Real Firestore Metrics)
+                // Bento 3-Column Metrics Card (100% Real Firestore Metrics)
                 item {
                     Surface(
                         shape = RoundedCornerShape(24.dp),
@@ -433,18 +513,40 @@ fun ProfileDashboardScreen(
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = OliveAccentDeep,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
                                     )
                                 }
                             }
                             Spacer(modifier = Modifier.height(14.dp))
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceAround
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Color.White.copy(alpha = 0.1f))
+                                    .padding(vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                ProfileActivityMetric(count = mutualMatchUids.size, label = "Matches")
-                                ProfileActivityMetric(count = likesReceivedCount, label = "Likes")
-                                ProfileActivityMetric(count = myPosts.size, label = "Posts")
+                                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                    ProfileActivityMetric(count = mutualMatchUids.size, label = "Matches")
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .width(1.dp)
+                                        .height(30.dp)
+                                        .background(Color.White.copy(alpha = 0.22f))
+                                )
+                                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                    ProfileActivityMetric(count = likesReceivedCount, label = "Likes")
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .width(1.dp)
+                                        .height(30.dp)
+                                        .background(Color.White.copy(alpha = 0.22f))
+                                )
+                                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                    ProfileActivityMetric(count = myPosts.size, label = "Posts")
+                                }
                             }
                         }
                     }
@@ -538,7 +640,6 @@ fun ProfileDashboardScreen(
                                     contentDescription = "Gallery photo",
                                     modifier = Modifier
                                         .size(104.dp)
-                                        .bouncyPress()
                                         .clip(RoundedCornerShape(18.dp))
                                         .clickable { zoomedImageUrl = photoUrl }
                                 )
@@ -550,7 +651,6 @@ fun ProfileDashboardScreen(
                                         color = OliveHeaderGreen,
                                         modifier = Modifier
                                             .size(104.dp)
-                                            .bouncyPress()
                                             .clip(RoundedCornerShape(18.dp))
                                             .clickable { onOpenEditProfile(1) }
                                     ) {
@@ -713,14 +813,15 @@ fun EditProfileTabbedScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
-    var displayName by remember(currentUser) { mutableStateOf(currentUser.displayName) }
-    var username by remember(currentUser) { mutableStateOf(currentUser.username) }
-    var bio by remember(currentUser) { mutableStateOf(currentUser.bio) }
-    var city by remember(currentUser) { mutableStateOf(currentUser.city) }
-    var ageText by remember(currentUser) { mutableStateOf(currentUser.age?.toString().orEmpty()) }
-    var photoUrl by remember(currentUser) { mutableStateOf(currentUser.photoUrl) }
-    var selectedInterests by remember(currentUser) { mutableStateOf(currentUser.interests) }
-    var galleryPhotos by remember(currentUser) { mutableStateOf(currentUser.galleryPhotos) }
+    val userKey = currentUser.uid
+    var displayName by remember(userKey) { mutableStateOf(currentUser.displayName) }
+    var username by remember(userKey) { mutableStateOf(currentUser.username) }
+    var bio by remember(userKey) { mutableStateOf(currentUser.bio) }
+    var city by remember(userKey) { mutableStateOf(currentUser.city) }
+    var ageText by remember(userKey) { mutableStateOf(currentUser.age?.toString().orEmpty()) }
+    var photoUrl by remember(userKey) { mutableStateOf(currentUser.photoUrl) }
+    var selectedInterests by remember(userKey) { mutableStateOf(currentUser.interests) }
+    var galleryPhotos by remember(userKey) { mutableStateOf(currentUser.galleryPhotos) }
     var isSaving by remember { mutableStateOf(false) }
     var usernameStatus by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }

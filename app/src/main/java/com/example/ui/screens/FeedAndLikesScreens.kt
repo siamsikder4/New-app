@@ -136,10 +136,10 @@ import com.example.ui.components.LoadingScreenState
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VaporizeContainer
 import com.example.ui.components.VerifiedBadge
-import com.example.ui.components.bouncyPress
 import com.example.ui.theme.AwayAmber
 import com.example.ui.theme.OliveAccentDeep
 import com.example.ui.theme.OliveHeaderGreen
+import com.example.ui.theme.PlayfairDisplayFamily
 import com.example.ui.theme.WarmButterGold
 import com.example.ui.theme.WarmSandCard
 import com.example.ui.viewmodel.MainViewModel
@@ -198,12 +198,10 @@ fun FeedScreen(
         floatingActionButton = {
             FloatingActionButton(
                 onClick = { showCreatePostDialog = true },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
+                containerColor = OliveHeaderGreen,
+                contentColor = Color.White,
                 shape = CircleShape,
-                modifier = Modifier
-                    .bouncyPress()
-                    .testTag("create_post_fab")
+                modifier = Modifier.testTag("create_post_fab")
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = "Create post")
             }
@@ -220,7 +218,7 @@ fun FeedScreen(
                     .widthIn(max = 720.dp)
                     .fillMaxSize()
             ) {
-                // Instagram-inspired editorial top bar
+                // Editorial top bar
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -229,12 +227,22 @@ fun FeedScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column {
-                        Text(
-                            text = "SHONGI",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "SHONGI",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontFamily = PlayfairDisplayFamily,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(WarmButterGold)
+                            )
+                        }
                         Text(
                             text = "Feed & Stories",
                             style = MaterialTheme.typography.labelMedium,
@@ -249,16 +257,16 @@ fun FeedScreen(
                         Surface(
                             shape = RoundedCornerShape(18.dp),
                             color = WarmSandCard,
+                            border = BorderStroke(1.dp, WarmButterGold.copy(alpha = 0.6f)),
                             modifier = Modifier
-                                .bouncyPress()
                                 .clip(RoundedCornerShape(18.dp))
                                 .clickable { showCreateStoryDialog = true }
                                 .testTag("feed_add_story_button")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.AddCircleOutline,
@@ -269,7 +277,7 @@ fun FeedScreen(
                                 Text(
                                     text = "Story",
                                     style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
+                                    fontWeight = FontWeight.Bold,
                                     color = OliveAccentDeep
                                 )
                             }
@@ -277,36 +285,35 @@ fun FeedScreen(
 
                         Surface(
                             shape = RoundedCornerShape(18.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
+                            color = OliveHeaderGreen,
                             modifier = Modifier
-                                .bouncyPress()
                                 .clip(RoundedCornerShape(18.dp))
                                 .clickable { showCreatePostDialog = true }
                                 .testTag("new_post_header_button")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Add,
                                     contentDescription = null,
-                                    tint = OliveAccentDeep,
+                                    tint = Color.White,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
                                     text = "Post",
                                     style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = OliveAccentDeep
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
                                 )
                             }
                         }
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
 
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -359,11 +366,16 @@ fun FeedScreen(
                                 FilterChip(
                                     selected = selectedCategory == category,
                                     onClick = { selectedCategory = category },
-                                    label = { Text(category) },
+                                    label = {
+                                        Text(
+                                            text = category,
+                                            fontWeight = if (selectedCategory == category) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    },
                                     shape = RoundedCornerShape(20.dp),
                                     colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                        selectedContainerColor = OliveHeaderGreen,
+                                        selectedLabelColor = Color.White
                                     )
                                 )
                             }
@@ -594,9 +606,10 @@ fun FeedPostCard(
         modifier = modifier
     ) {
         Surface(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+            tonalElevation = 1.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -677,13 +690,15 @@ fun FeedPostCard(
                     }
                 }
 
-                // Media Carousel (Edge-to-edge Instagram photo pager with double-tap heart burst)
+                // Media Carousel (Editorial framed Instagram photo pager with double-tap heart burst)
                 if (post.photoUrls.isNotEmpty()) {
                     val pagerState = rememberPagerState(pageCount = { post.photoUrls.size })
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .aspectRatio(1.05f)
+                            .padding(horizontal = 12.dp)
+                            .aspectRatio(1.04f)
+                            .clip(RoundedCornerShape(18.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
                     ) {
                         HorizontalPager(
@@ -828,7 +843,6 @@ fun FeedPostCard(
                         },
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .bouncyPress()
                             .testTag("like_post_${post.id}")
                     ) {
                         Icon(
@@ -845,7 +859,6 @@ fun FeedPostCard(
                         onClick = onOpenComments,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .bouncyPress()
                             .testTag("comments_post_${post.id}")
                     ) {
                         Icon(
@@ -873,23 +886,29 @@ fun FeedPostCard(
                     Spacer(modifier = Modifier.weight(1f))
 
                     if (post.likedBy.isNotEmpty() || post.commentCount > 0) {
-                        Text(
-                            text = buildString {
-                                if (post.likedBy.isNotEmpty()) {
-                                    append("${post.likedBy.size} like${if (post.likedBy.size == 1) "" else "s"}")
-                                }
-                                if (post.likedBy.isNotEmpty() && post.commentCount > 0) {
-                                    append("  •  ")
-                                }
-                                if (post.commentCount > 0) {
-                                    append("${post.commentCount} comment${if (post.commentCount == 1) "" else "s"}")
-                                }
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        Surface(
+                            shape = CircleShape,
+                            color = WarmSandCard.copy(alpha = 0.72f),
                             modifier = Modifier.padding(end = 10.dp)
-                        )
+                        ) {
+                            Text(
+                                text = buildString {
+                                    if (post.likedBy.isNotEmpty()) {
+                                        append("${post.likedBy.size} like${if (post.likedBy.size == 1) "" else "s"}")
+                                    }
+                                    if (post.likedBy.isNotEmpty() && post.commentCount > 0) {
+                                        append("  •  ")
+                                    }
+                                    if (post.commentCount > 0) {
+                                        append("${post.commentCount} comment${if (post.commentCount == 1) "" else "s"}")
+                                    }
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = OliveAccentDeep,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                 }
 

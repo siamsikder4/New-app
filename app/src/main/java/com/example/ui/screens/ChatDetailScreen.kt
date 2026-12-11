@@ -26,8 +26,13 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -80,6 +85,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Search
@@ -93,6 +99,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -105,6 +112,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -121,11 +129,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -165,7 +175,8 @@ import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedBadge
 import com.example.ui.components.VideoPlayerDialog
 import com.example.ui.components.WhatsAppVoiceRecorderBar
-import com.example.ui.components.bouncyPress
+import com.example.ui.theme.ChatTheme
+import com.example.ui.theme.resolvePalette
 import com.example.ui.viewmodel.ChatDetailViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -178,8 +189,10 @@ import kotlin.math.sin
 fun ChatDetailScreen(
     viewModel: ChatDetailViewModel,
     currentUser: UserProfile,
+    conversationId: String = "",
     appPreferences: AppPreferences = AppPreferences(),
     peerProfiles: Map<String, UserProfile> = emptyMap(),
+    onSelectChatTheme: (ChatTheme?) -> Unit = {},
     onBack: () -> Unit,
     onOpenGroupInfo: (String) -> Unit,
     onOpenUserProfile: (String) -> Unit,
@@ -207,6 +220,7 @@ fun ChatDetailScreen(
     var showAttachMenu by remember { mutableStateOf(false) }
     var showEmojiTray by remember { mutableStateOf(false) }
     var showTopMenu by remember { mutableStateOf(false) }
+    var showThemePicker by remember { mutableStateOf(false) }
     var isSecretMode by remember { mutableStateOf(false) }
     var previewImage by remember { mutableStateOf<Pair<String, String>?>(null) }
     var previewVideo by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -372,6 +386,14 @@ fun ChatDetailScreen(
     }
 
     val conv = (conversationState as? UiState.Success)?.data
+    val effectiveConvId = conversationId.ifBlank { conv?.id.orEmpty() }
+    val activeChatTheme = appPreferences.chatThemeFor(effectiveConvId)
+    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.4f
+    val themePalette = remember(activeChatTheme, isDarkTheme) {
+        activeChatTheme.resolvePalette(isDarkTheme)
+    }
+    val hasCustomChatTheme = effectiveConvId.isNotBlank() &&
+        appPreferences.chatThemesByConvId.containsKey(effectiveConvId)
     val isGroup = conv?.conversationType == ConversationType.GROUP
     val peerUid = conv?.peerUid(currentUser.uid)
     val peerProfile = peerUid?.let { memberProfiles[it] ?: peerProfiles[it] }
@@ -522,7 +544,8 @@ fun ChatDetailScreen(
                                     displayName = headerTitle,
                                     size = 40.dp,
                                     isOnline = peerOnline,
-                                    isGroup = isGroup
+                                    isGroup = isGroup,
+                                    animateOnlinePulse = true
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
@@ -628,6 +651,20 @@ fun ChatDetailScreen(
                                     expanded = showTopMenu,
                                     onDismissRequest = { showTopMenu = false }
                                 ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Chat theme") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Palette,
+                                                contentDescription = null,
+                                                tint = themePalette.accent
+                                            )
+                                        },
+                                        onClick = {
+                                            showTopMenu = false
+                                            showThemePicker = true
+                                        }
+                                    )
                                     if (isGroup && conv != null) {
                                         DropdownMenuItem(
                                             text = { Text("Group info & members") },
@@ -817,31 +854,81 @@ fun ChatDetailScreen(
                     }
                 }
 
-                // Messages List
-                val chatGlowPrimary = MaterialTheme.colorScheme.primary
-                val chatGlowSecondary = MaterialTheme.colorScheme.secondary
+                // Messages List with Theme Backdrop
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .drawBehind {
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(chatGlowPrimary.copy(alpha = 0.06f), Color.Transparent),
-                                    center = Offset(size.width * 0.88f, size.height * 0.16f),
-                                    radius = size.width * 0.65f
-                                ),
-                                radius = size.width * 0.65f,
-                                center = Offset(size.width * 0.88f, size.height * 0.16f)
+                        .drawWithCache {
+                            val bgBrush = Brush.verticalGradient(
+                                colors = listOf(themePalette.backgroundTop, themePalette.backgroundBottom)
                             )
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(chatGlowSecondary.copy(alpha = 0.05f), Color.Transparent),
-                                    center = Offset(size.width * 0.12f, size.height * 0.78f),
-                                    radius = size.width * 0.65f
-                                ),
-                                radius = size.width * 0.65f,
-                                center = Offset(size.width * 0.12f, size.height * 0.78f)
+                            val primaryOrbCenter = Offset(size.width * 0.86f, size.height * 0.16f)
+                            val primaryOrbRadius = size.width * 0.68f
+                            val primaryOrbBrush = Brush.radialGradient(
+                                colors = listOf(themePalette.glowPrimary.copy(alpha = 0.09f), Color.Transparent),
+                                center = primaryOrbCenter,
+                                radius = primaryOrbRadius.coerceAtLeast(1f)
                             )
+                            val secondaryOrbCenter = Offset(size.width * 0.14f, size.height * 0.78f)
+                            val secondaryOrbRadius = size.width * 0.66f
+                            val secondaryOrbBrush = Brush.radialGradient(
+                                colors = listOf(themePalette.glowSecondary.copy(alpha = 0.08f), Color.Transparent),
+                                center = secondaryOrbCenter,
+                                radius = secondaryOrbRadius.coerceAtLeast(1f)
+                            )
+                            val motifColor = themePalette.motifTint
+                            val motifStroke = Stroke(width = 1.4.dp.toPx())
+                            val cellStep = 76.dp.toPx()
+                            val circleRadius = 11.dp.toPx()
+                            val diamondRadius = 7.dp.toPx()
+
+                            onDrawBehind {
+                                drawRect(brush = bgBrush)
+                                drawCircle(
+                                    brush = primaryOrbBrush,
+                                    radius = primaryOrbRadius,
+                                    center = primaryOrbCenter
+                                )
+                                drawCircle(
+                                    brush = secondaryOrbBrush,
+                                    radius = secondaryOrbRadius,
+                                    center = secondaryOrbCenter
+                                )
+                                var row = 0
+                                var y = cellStep * 0.5f
+                                while (y < size.height + cellStep) {
+                                    val xShift = if (row % 2 == 1) cellStep * 0.5f else 0f
+                                    var col = 0
+                                    var x = xShift + cellStep * 0.45f
+                                    while (x < size.width + cellStep) {
+                                        if ((row + col) % 2 == 0) {
+                                            drawCircle(
+                                                color = motifColor,
+                                                radius = circleRadius,
+                                                center = Offset(x, y),
+                                                style = motifStroke
+                                            )
+                                        } else {
+                                            drawLine(
+                                                color = motifColor,
+                                                start = Offset(x - diamondRadius, y - diamondRadius),
+                                                end = Offset(x + diamondRadius, y + diamondRadius),
+                                                strokeWidth = motifStroke.width
+                                            )
+                                            drawLine(
+                                                color = motifColor,
+                                                start = Offset(x + diamondRadius, y - diamondRadius),
+                                                end = Offset(x - diamondRadius, y + diamondRadius),
+                                                strokeWidth = motifStroke.width
+                                            )
+                                        }
+                                        col++
+                                        x += cellStep
+                                    }
+                                    row++
+                                    y += cellStep
+                                }
+                            }
                         }
                 ) {
                     when (val state = messagesState) {
@@ -892,9 +979,7 @@ fun ChatDetailScreen(
                                                     OutlinedButton(
                                                         onClick = viewModel::loadOlderMessages,
                                                         shape = RoundedCornerShape(18.dp),
-                                                        modifier = Modifier
-                                                            .bouncyPress()
-                                                            .testTag("load_older_messages_button")
+                                                        modifier = Modifier.testTag("load_older_messages_button")
                                                     ) {
                                                         Text("Load earlier messages")
                                                     }
@@ -995,6 +1080,11 @@ fun ChatDetailScreen(
                                                 },
                                                 onSeekAudio = { frac -> voicePlayer.seekToFraction(msg.id, frac) },
                                                 onCycleAudioSpeed = { voicePlayer.cycleSpeed() },
+                                                ownBubbleColor = themePalette.ownBubble,
+                                                ownBubbleTextColor = themePalette.ownText,
+                                                peerBubbleColor = themePalette.peerBubble,
+                                                peerBubbleTextColor = themePalette.peerText,
+                                                themeAccentColor = themePalette.accent,
                                                 modifier = Modifier.animateItem()
                                             )
                                         }
@@ -1049,6 +1139,54 @@ fun ChatDetailScreen(
                             .align(Alignment.BottomStart)
                             .padding(start = 24.dp, bottom = 12.dp)
                     )
+
+                    // WhatsApp-style Floating Voice Lock Pill above the Mic while holding & sliding up
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = isRecording && !isRecordingLocked && !isDiscardingRecording,
+                        enter = fadeIn(tween(150)) + scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy)),
+                        exit = fadeOut(tween(120)) + scaleOut(tween(120)),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 14.dp, bottom = 12.dp)
+                    ) {
+                        val lockRisePx = with(density) { (18.dp * lockUpFraction).toPx() }
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 6.dp,
+                            shadowElevation = 6.dp,
+                            border = BorderStroke(
+                                1.dp,
+                                if (lockUpFraction > 0.35f) themePalette.accent
+                                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                            ),
+                            modifier = Modifier.graphicsLayer {
+                                translationY = -lockRisePx
+                                val s = 1f + lockUpFraction * 0.12f
+                                scaleX = s
+                                scaleY = s
+                            }
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = "Slide up to lock voice note",
+                                    tint = if (lockUpFraction > 0.4f) themePalette.accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowUp,
+                                    contentDescription = null,
+                                    tint = if (lockUpFraction > 0.4f) themePalette.accent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // Live Typing Indicator Pill
@@ -1312,9 +1450,17 @@ fun ChatDetailScreen(
                     tonalElevation = 4.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    if (isRecording) {
-                        val slideCancelThresholdPx = with(density) { 115.dp.toPx() }
-                        var dragAccumulatedX by remember { mutableFloatStateOf(0f) }
+                    AnimatedContent(
+                        targetState = isRecording,
+                        transitionSpec = {
+                            (slideInHorizontally(tween(200)) { if (targetState) it / 4 else -it / 4 } + fadeIn(tween(180))) togetherWith
+                                (slideOutHorizontally(tween(160)) { if (targetState) -it / 4 else it / 4 } + fadeOut(tween(140)))
+                        },
+                        label = "composer_record_morph"
+                    ) { recordingActive ->
+                        if (recordingActive) {
+                            val slideCancelThresholdPx = with(density) { 115.dp.toPx() }
+                            var dragAccumulatedX by remember { mutableFloatStateOf(0f) }
                         WhatsAppVoiceRecorderBar(
                             recordingMs = recordingMs,
                             amplitudes = recordingAmplitudes,
@@ -1412,9 +1558,7 @@ fun ChatDetailScreen(
                         ) {
                             IconButton(
                                 onClick = { showEmojiTray = !showEmojiTray },
-                                modifier = Modifier
-                                    .bouncyPress()
-                                    .testTag("toggle_emoji_tray_button")
+                                modifier = Modifier.testTag("toggle_emoji_tray_button")
                             ) {
                                 Icon(
                                     imageVector = if (showEmojiTray) Icons.Rounded.Keyboard else Icons.Rounded.EmojiEmotions,
@@ -1430,9 +1574,7 @@ fun ChatDetailScreen(
                             )
                             IconButton(
                                 onClick = { showAttachMenu = !showAttachMenu },
-                                modifier = Modifier
-                                    .bouncyPress()
-                                    .testTag("attach_media_button")
+                                modifier = Modifier.testTag("attach_media_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.AttachFile,
@@ -1487,11 +1629,10 @@ fun ChatDetailScreen(
                                     onClick = triggerSendText,
                                     modifier = Modifier
                                         .size(48.dp)
-                                        .bouncyPress()
                                         .clip(CircleShape)
                                         .background(
                                             if (isEditingNow) MaterialTheme.colorScheme.secondary
-                                            else MaterialTheme.colorScheme.primary
+                                            else themePalette.accent
                                         )
                                         .testTag("send_message_button")
                                 ) {
@@ -1603,6 +1744,7 @@ fun ChatDetailScreen(
                             }
                         }
                     }
+                    }
                 }
             }
         }
@@ -1663,6 +1805,164 @@ fun ChatDetailScreen(
                 viewModel.forwardMessages(chosenConvs, toSend, currentUser)
             }
         )
+    }
+
+    if (showThemePicker) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showThemePicker = false },
+            sheetState = sheetState,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text(
+                            text = "Chat Theme",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Customize wallpaper & bubbles for this chat",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (hasCustomChatTheme) {
+                        TextButton(
+                            onClick = {
+                                onSelectChatTheme(null)
+                                showThemePicker = false
+                            },
+                            modifier = Modifier.testTag("reset_chat_theme_button")
+                        ) {
+                            Text("Reset default")
+                        }
+                    }
+                }
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(ChatTheme.entries, key = { it.name }) { option ->
+                        val selected = option == activeChatTheme
+                        val previewPalette = remember(option, isDarkTheme) {
+                            option.resolvePalette(isDarkTheme)
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                            },
+                            border = BorderStroke(
+                                width = if (selected) 2.dp else 1.dp,
+                                color = if (selected) previewPalette.accent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectChatTheme(option)
+                                    showThemePicker = false
+                                }
+                                .testTag("chat_theme_option_${option.name.lowercase()}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                // Two-tone circle swatch
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            Brush.linearGradient(
+                                                listOf(option.swatchPrimary, option.swatchSecondary)
+                                            )
+                                        )
+                                        .border(1.5.dp, Color.White.copy(alpha = 0.7f), CircleShape)
+                                )
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = option.label,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = option.subtitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                // Mini dual-bubble preview pill
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(previewPalette.backgroundTop, previewPalette.backgroundBottom)
+                                            )
+                                        )
+                                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(18.dp)
+                                            .height(10.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(previewPalette.peerBubble)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .width(18.dp)
+                                            .height(10.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(previewPalette.ownBubble)
+                                    )
+                                }
+
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = "Selected theme",
+                                        tint = previewPalette.accent,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

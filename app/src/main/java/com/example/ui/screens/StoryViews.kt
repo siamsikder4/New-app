@@ -166,18 +166,36 @@ fun StoriesStripRow(
     val hasAnyUnseen = remember(myStories, peerGroups) {
         myStories.isNotEmpty() || peerGroups.any { it.hasUnseen }
     }
-    val ringRotation by if (hasAnyUnseen) {
-        rememberInfiniteTransition(label = "story_ring_rotation").animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 5200, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "story_ring_angle"
+    val ringRotationAnim = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(hasAnyUnseen) {
+        if (hasAnyUnseen) {
+            ringRotationAnim.snapTo(0f)
+            ringRotationAnim.animateTo(
+                targetValue = 360f,
+                animationSpec = tween(durationMillis = 820, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+            )
+        }
+    }
+    val ringRotation = ringRotationAnim.value
+
+    val activeMineBrush = remember {
+        Brush.sweepGradient(
+            listOf(Color(0xFF155EEF), Color(0xFF06AED4), Color(0xFF10B981), Color(0xFF155EEF))
         )
-    } else {
-        remember { mutableFloatStateOf(0f) }
+    }
+    val outlineColor = MaterialTheme.colorScheme.outlineVariant
+    val inactiveBrush = remember(outlineColor) {
+        Brush.linearGradient(listOf(outlineColor, outlineColor))
+    }
+    val activePeerBrush = remember {
+        Brush.sweepGradient(
+            listOf(Color(0xFF155EEF), Color(0xFF06AED4), Color(0xFFEC4899), Color(0xFF155EEF))
+        )
+    }
+    val seenPeerBrush = remember(outlineColor) {
+        Brush.linearGradient(
+            listOf(outlineColor.copy(alpha = 0.65f), outlineColor.copy(alpha = 0.65f))
+        )
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -187,18 +205,7 @@ fun StoriesStripRow(
         ) {
             item(key = "your_story") {
                 val hasMine = myStories.isNotEmpty()
-                val ringBrush = if (hasMine) {
-                    Brush.sweepGradient(
-                        listOf(Color(0xFF155EEF), Color(0xFF06AED4), Color(0xFF10B981), Color(0xFF155EEF))
-                    )
-                } else {
-                    Brush.linearGradient(
-                        listOf(
-                            MaterialTheme.colorScheme.outlineVariant,
-                            MaterialTheme.colorScheme.outlineVariant
-                        )
-                    )
-                }
+                val ringBrush = if (hasMine) activeMineBrush else inactiveBrush
 
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -218,7 +225,7 @@ fun StoriesStripRow(
                                 modifier = Modifier
                                     .size(62.dp)
                                     .graphicsLayer {
-                                        if (hasMine) rotationZ = ringRotation
+                                        if (hasMine && ringRotation < 359.5f) rotationZ = ringRotation
                                     }
                                     .clip(CircleShape)
                                     .border(width = if (hasMine) 2.5.dp else 1.2.dp, brush = ringBrush, shape = CircleShape)
@@ -285,18 +292,7 @@ fun StoriesStripRow(
             }
 
             items(peerGroups, key = { it.authorUid }, contentType = { "story_tile" }) { group ->
-                val ringBrush = if (group.hasUnseen) {
-                    Brush.sweepGradient(
-                        listOf(Color(0xFF155EEF), Color(0xFF06AED4), Color(0xFFEC4899), Color(0xFF155EEF))
-                    )
-                } else {
-                    Brush.linearGradient(
-                        listOf(
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                        )
-                    )
-                }
+                val ringBrush = if (group.hasUnseen) activePeerBrush else seenPeerBrush
 
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -314,7 +310,7 @@ fun StoriesStripRow(
                                 modifier = Modifier
                                     .size(62.dp)
                                     .graphicsLayer {
-                                        if (group.hasUnseen) rotationZ = ringRotation
+                                        if (group.hasUnseen && ringRotation < 359.5f) rotationZ = ringRotation
                                     }
                                     .clip(CircleShape)
                                     .border(width = if (group.hasUnseen) 2.5.dp else 1.5.dp, brush = ringBrush, shape = CircleShape)

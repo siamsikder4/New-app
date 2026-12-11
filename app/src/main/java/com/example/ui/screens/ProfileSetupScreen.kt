@@ -81,10 +81,11 @@ fun ProfileSetupScreen(
     val firebaseUser = remember { Firebase.auth.currentUser }
     val avatarUploadState by viewModel.avatarUploadState.collectAsStateWithLifecycle()
 
-    var displayName by remember(existingProfile) {
+    val existingUid = existingProfile?.uid
+    var displayName by remember(existingUid) {
         mutableStateOf(existingProfile?.displayName ?: firebaseUser?.displayName.orEmpty())
     }
-    var username by remember(existingProfile) {
+    var username by remember(existingUid) {
         val suggested = existingProfile?.username
             ?: firebaseUser?.email?.substringBefore("@")?.lowercase()
                 ?.replace(Regex("[^a-z0-9_]"), "_")
@@ -92,10 +93,10 @@ fun ProfileSetupScreen(
                 .orEmpty()
         mutableStateOf(suggested)
     }
-    var bio by remember(existingProfile) {
+    var bio by remember(existingUid) {
         mutableStateOf(existingProfile?.bio.orEmpty())
     }
-    var photoUrl by remember(existingProfile) {
+    var photoUrl by remember(existingUid) {
         mutableStateOf(existingProfile?.photoUrl ?: firebaseUser?.photoUrl?.toString())
     }
 

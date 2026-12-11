@@ -207,7 +207,8 @@ fun ChatsListScreen(
                             photoUrl = currentUser.photoUrl,
                             displayName = currentUser.displayName,
                             size = 42.dp,
-                            isOnline = currentUser.isEffectivelyOnline()
+                            isOnline = currentUser.isEffectivelyOnline(),
+                            animateOnlinePulse = true
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
@@ -524,18 +525,28 @@ private fun OliveStoriesAndMatchesStrip(
     val hasAnyUnseen = remember(myStories, storyAuthors) {
         myStories.isNotEmpty() || storyAuthors.any { it.hasUnseen }
     }
-    val ringRotation by if (hasAnyUnseen) {
-        rememberInfiniteTransition(label = "olive_story_ring").animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 5200, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "olive_ring_angle"
-        )
-    } else {
-        remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val ringRotationAnim = remember { Animatable(0f) }
+    LaunchedEffect(hasAnyUnseen) {
+        if (hasAnyUnseen) {
+            ringRotationAnim.snapTo(0f)
+            ringRotationAnim.animateTo(
+                targetValue = 360f,
+                animationSpec = tween(durationMillis = 820, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+            )
+        }
+    }
+    val ringRotation = ringRotationAnim.value
+    val activeMineBrush = remember {
+        Brush.sweepGradient(listOf(WarmButterGold, Color(0xFF34D399), Color(0xFF38BDF8), WarmButterGold))
+    }
+    val inactiveMineBrush = remember {
+        Brush.linearGradient(listOf(Color.White.copy(alpha = 0.45f), Color.White.copy(alpha = 0.45f)))
+    }
+    val activePeerBrush = remember {
+        Brush.sweepGradient(listOf(WarmButterGold, Color(0xFFEC4899), Color(0xFF38BDF8), WarmButterGold))
+    }
+    val inactivePeerBrush = remember {
+        Brush.linearGradient(listOf(Color.White.copy(alpha = 0.4f), Color.White.copy(alpha = 0.4f)))
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -553,11 +564,7 @@ private fun OliveStoriesAndMatchesStrip(
             // Your Story Card with Circular Progress Ring
             item(key = "your_story_card", contentType = "story_tile") {
                 val hasMine = myStories.isNotEmpty()
-                val ringBrush = if (hasMine) {
-                    Brush.sweepGradient(listOf(WarmButterGold, Color(0xFF34D399), Color(0xFF38BDF8), WarmButterGold))
-                } else {
-                    Brush.linearGradient(listOf(Color.White.copy(alpha = 0.45f), Color.White.copy(alpha = 0.45f)))
-                }
+                val ringBrush = if (hasMine) activeMineBrush else inactiveMineBrush
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
@@ -575,7 +582,7 @@ private fun OliveStoriesAndMatchesStrip(
                         Box(
                             modifier = Modifier
                                 .size(66.dp)
-                                .graphicsLayer { if (hasMine) rotationZ = ringRotation }
+                                .graphicsLayer { if (hasMine && ringRotation < 359.5f) rotationZ = ringRotation }
                                 .clip(CircleShape)
                                 .border(
                                     width = if (hasMine) 2.5.dp else 1.2.dp,
@@ -650,11 +657,7 @@ private fun OliveStoriesAndMatchesStrip(
                 key = { "story_${it.uid}" },
                 contentType = { "story_tile" }
             ) { author ->
-                val ringBrush = if (author.hasUnseen) {
-                    Brush.sweepGradient(listOf(WarmButterGold, Color(0xFFEC4899), Color(0xFF38BDF8), WarmButterGold))
-                } else {
-                    Brush.linearGradient(listOf(Color.White.copy(alpha = 0.4f), Color.White.copy(alpha = 0.4f)))
-                }
+                val ringBrush = if (author.hasUnseen) activePeerBrush else inactivePeerBrush
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
@@ -670,7 +673,7 @@ private fun OliveStoriesAndMatchesStrip(
                         Box(
                             modifier = Modifier
                                 .size(66.dp)
-                                .graphicsLayer { if (author.hasUnseen) rotationZ = ringRotation }
+                                .graphicsLayer { if (author.hasUnseen && ringRotation < 359.5f) rotationZ = ringRotation }
                                 .clip(CircleShape)
                                 .border(
                                     width = if (author.hasUnseen) 2.5.dp else 1.3.dp,

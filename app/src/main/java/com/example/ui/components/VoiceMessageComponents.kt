@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -38,7 +39,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Pause
@@ -50,6 +50,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -64,15 +65,24 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.media.VoicePlaybackState
+import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.random.Random
@@ -382,9 +392,134 @@ fun WhatsAppVoiceBubbleContent(
 }
 
 /**
+ * Animated WhatsApp-style Jumping Trash Can with a hinged lid that hops during recording,
+ * opens smoothly as you slide left to cancel, and leaps up + snaps shut when discarding.
+ */
+@Composable
+fun AnimatedJumpingTrashIcon(
+    tint: Color,
+    isActive: Boolean,
+    isDiscarding: Boolean,
+    cancelFraction: Float,
+    modifier: Modifier = Modifier,
+) {
+    val jumpY = remember { Animatable(0f) }
+    val lidAngle = remember { Animatable(0f) }
+    val bodyTilt = remember { Animatable(0f) }
+
+    LaunchedEffect(isDiscarding) {
+        if (isDiscarding) {
+            // Jump up & hinge lid wide open
+            jumpY.animateTo(-18f, spring(dampingRatio = 0.48f, stiffness = Spring.StiffnessMedium))
+            lidAngle.animateTo(-58f, tween(130, easing = FastOutSlowInEasing))
+            delay(110L)
+            // Land back down & snap lid shut
+            jumpY.animateTo(0f, spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow))
+            lidAngle.animateTo(0f, tween(110, easing = FastOutSlowInEasing))
+        } else {
+            jumpY.snapTo(0f)
+            lidAngle.snapTo(0f)
+        }
+    }
+
+    LaunchedEffect(isActive, isDiscarding) {
+        if (isActive && !isDiscarding) {
+            while (true) {
+                jumpY.animateTo(-5.5f, tween(220, easing = FastOutSlowInEasing))
+                lidAngle.animateTo(-14f, tween(160, easing = FastOutSlowInEasing))
+                bodyTilt.animateTo(-5f, tween(140))
+                jumpY.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium))
+                lidAngle.animateTo(0f, tween(150))
+                bodyTilt.animateTo(4f, tween(130))
+                bodyTilt.animateTo(0f, tween(140))
+                delay(780L)
+            }
+        } else if (!isDiscarding) {
+            bodyTilt.snapTo(0f)
+        }
+    }
+
+    val clampedCancel = cancelFraction.coerceIn(0f, 1f)
+    val effectiveLidAngle = (lidAngle.value - clampedCancel * 46f).coerceIn(-68f, 0f)
+    val effectiveJumpPx = jumpY.value - clampedCancel * 8f
+
+    Canvas(
+        modifier = modifier
+            .size(24.dp)
+            .semantics { contentDescription = "Discard recording" }
+            .graphicsLayer {
+                translationY = effectiveJumpPx.dp.toPx()
+                rotationZ = bodyTilt.value - clampedCancel * 8f
+            }
+    ) {
+        val w = size.width
+        val h = size.height
+        val strokePx = 1.9.dp.toPx()
+
+        // Trash can body (tapered trapezoid)
+        val bodyTop = h * 0.34f
+        val bodyBottom = h * 0.88f
+        val bodyPath = Path().apply {
+            moveTo(w * 0.24f, bodyTop)
+            lineTo(w * 0.76f, bodyTop)
+            lineTo(w * 0.70f, bodyBottom)
+            lineTo(w * 0.30f, bodyBottom)
+            close()
+        }
+        drawPath(
+            path = bodyPath,
+            color = tint,
+            style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        // Vertical ribs inside bin
+        drawLine(
+            color = tint.copy(alpha = 0.82f),
+            start = Offset(w * 0.42f, h * 0.45f),
+            end = Offset(w * 0.44f, h * 0.77f),
+            strokeWidth = strokePx * 0.78f,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint.copy(alpha = 0.82f),
+            start = Offset(w * 0.58f, h * 0.45f),
+            end = Offset(w * 0.56f, h * 0.77f),
+            strokeWidth = strokePx * 0.78f,
+            cap = StrokeCap.Round
+        )
+
+        // Hinged lid pivoting from left edge
+        withTransform({
+            rotate(degrees = effectiveLidAngle, pivot = Offset(w * 0.18f, h * 0.27f))
+        }) {
+            // Lid bar
+            drawLine(
+                color = tint,
+                start = Offset(w * 0.18f, h * 0.27f),
+                end = Offset(w * 0.82f, h * 0.27f),
+                strokeWidth = strokePx * 1.05f,
+                cap = StrokeCap.Round
+            )
+            // Lid top handle
+            val handlePath = Path().apply {
+                moveTo(w * 0.39f, h * 0.27f)
+                lineTo(w * 0.39f, h * 0.16f)
+                lineTo(w * 0.61f, h * 0.16f)
+                lineTo(w * 0.61f, h * 0.27f)
+            }
+            drawPath(
+                path = handlePath,
+                color = tint,
+                style = Stroke(width = strokePx * 0.92f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+        }
+    }
+}
+
+/**
  * WhatsApp-style animated Voice Recording composer bar with:
- * - Pulsing red glowing mic dot & live scrolling amplitude bars
- * - Shimmering "Slide or tap trash to cancel" prompt + Telegram vaporize discard effect
+ * - Animated jumping trash icon (hinged lid + jump physics)
+ * - Pulsing red glowing mic reacting to live voice amplitude
+ * - Shimmering "Slide" cancel prompt + Telegram vaporize discard effect
  * - Smooth spring morphing Send button
  */
 @Composable
@@ -409,8 +544,8 @@ fun WhatsAppVoiceRecorderBar(
 
     val pulseTransition = rememberInfiniteTransition(label = "whatsapp_mic_pulse")
     val micPulse by pulseTransition.animateFloat(
-        initialValue = 0.88f,
-        targetValue = if (isPaused) 1f else 1.26f,
+        initialValue = 0.90f,
+        targetValue = if (isPaused) 1f else 1.24f,
         animationSpec = infiniteRepeatable(
             animation = tween(550, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
@@ -428,7 +563,7 @@ fun WhatsAppVoiceRecorderBar(
     )
 
     val cancelScale by animateFloatAsState(
-        targetValue = 1f + slideCancelFraction.coerceIn(0f, 1f) * 0.42f,
+        targetValue = 1f + slideCancelFraction.coerceIn(0f, 1f) * 0.36f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
         label = "cancel_trash_scale"
     )
@@ -437,6 +572,7 @@ fun WhatsAppVoiceRecorderBar(
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
         label = "lock_indicator_scale"
     )
+    val liveMicBoost = 1f + (amplitudes.lastOrNull() ?: 0f) * 0.22f
 
     VaporizeContainer(
         isVaporizing = isDiscarding,
@@ -452,7 +588,7 @@ fun WhatsAppVoiceRecorderBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Trash / Cancel button
+            // Animated Jumping Trash / Cancel button
             IconButton(
                 enabled = !isDiscarding,
                 onClick = onRequestDiscard,
@@ -466,36 +602,38 @@ fun WhatsAppVoiceRecorderBar(
                     .background(errorColor.copy(alpha = 0.14f + slideCancelFraction.coerceIn(0f, 1f) * 0.18f))
                     .testTag("discard_recording_button")
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = "Discard recording",
-                    tint = errorColor
+                AnimatedJumpingTrashIcon(
+                    tint = errorColor,
+                    isActive = !isPaused,
+                    isDiscarding = isDiscarding,
+                    cancelFraction = slideCancelFraction
                 )
             }
 
-            // Pulsing red recording dot (or paused indicator) + duration
+            // Pulsing red recording mic (or paused indicator) + duration
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.size(16.dp)) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.size(22.dp)) {
                     if (!isPaused) {
                         Box(
                             modifier = Modifier
-                                .size(14.dp)
+                                .size(20.dp)
                                 .graphicsLayer {
-                                    scaleX = micPulse
-                                    scaleY = micPulse
+                                    val s = micPulse * liveMicBoost
+                                    scaleX = s
+                                    scaleY = s
                                 }
                                 .clip(CircleShape)
-                                .background(errorColor.copy(alpha = 0.26f))
+                                .background(errorColor.copy(alpha = 0.24f))
                         )
                     }
-                    Box(
-                        modifier = Modifier
-                            .size(9.dp)
-                            .clip(CircleShape)
-                            .background(if (isPaused) Color(0xFFF59E0B) else errorColor)
+                    Icon(
+                        imageVector = Icons.Rounded.Mic,
+                        contentDescription = if (isPaused) "Recording paused" else "Recording audio",
+                        tint = if (isPaused) Color(0xFFD97706) else errorColor,
+                        modifier = Modifier.size(16.dp)
                     )
                 }
                 Column {
@@ -644,7 +782,6 @@ fun WhatsAppVoiceRecorderBar(
                 onClick = onSendClick,
                 modifier = Modifier
                     .size(sendBtnSize)
-                    .bouncyPress()
                     .clip(CircleShape)
                     .background(primaryColor)
                     .testTag("send_voice_note_button")

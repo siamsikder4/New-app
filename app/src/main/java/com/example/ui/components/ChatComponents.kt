@@ -174,6 +174,7 @@ fun UserAvatar(
     size: Dp = 52.dp,
     isOnline: Boolean = false,
     isGroup: Boolean = false,
+    animateOnlinePulse: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val initials = remember(displayName) {
@@ -233,49 +234,68 @@ fun UserAvatar(
 
         if (isOnline && !isGroup) {
             val dotSize = (size.value * 0.28f).dp.coerceIn(10.dp, 16.dp)
-            val pulseTransition = rememberInfiniteTransition(label = "online_presence_pulse")
-            val pulseScale by pulseTransition.animateFloat(
-                initialValue = 1f,
-                targetValue = 1.65f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(1400, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                ),
-                label = "online_pulse_scale"
-            )
-            val pulseAlpha by pulseTransition.animateFloat(
-                initialValue = 0.55f,
-                targetValue = 0f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(1400, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                ),
-                label = "online_pulse_alpha"
-            )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .size(dotSize),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = pulseScale
-                            scaleY = pulseScale
-                            alpha = pulseAlpha
-                        }
-                        .clip(CircleShape)
-                        .background(OnlineEmerald)
+            if (animateOnlinePulse) {
+                val pulseTransition = rememberInfiniteTransition(label = "online_presence_pulse")
+                val pulseScale by pulseTransition.animateFloat(
+                    initialValue = 1f,
+                    targetValue = 1.65f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(1400, easing = LinearEasing),
+                        repeatMode = RepeatMode.Restart
+                    ),
+                    label = "online_pulse_scale"
+                )
+                val pulseAlpha by pulseTransition.animateFloat(
+                    initialValue = 0.55f,
+                    targetValue = 0f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(1400, easing = LinearEasing),
+                        repeatMode = RepeatMode.Restart
+                    ),
+                    label = "online_pulse_alpha"
                 )
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .align(Alignment.BottomEnd)
+                        .size(dotSize),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = pulseScale
+                                scaleY = pulseScale
+                                alpha = pulseAlpha
+                            }
+                            .clip(CircleShape)
+                            .background(OnlineEmerald)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                            .background(OnlineEmerald)
+                            .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(dotSize + 3.dp)
                         .clip(CircleShape)
-                        .background(OnlineEmerald)
-                        .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
-                )
+                        .background(OnlineEmerald.copy(alpha = 0.22f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(dotSize)
+                            .clip(CircleShape)
+                            .background(OnlineEmerald)
+                            .border(1.8.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                    )
+                }
             }
         }
     }
